@@ -1,0 +1,6 @@
+# Node packages only. The Go relayer (services/relayer) and the Foundry
+# project (contracts/) use their own toolchains and are not part of the workspace.
+packages:
+  - services/api
+  - services/indexer
+  - frontend
