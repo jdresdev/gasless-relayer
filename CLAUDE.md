@@ -38,10 +38,11 @@ Before writing any code or modifying any file for a request:
   - PR 1: Database schema & repository layer (`SKIP LOCKED` query + tests).
   - PR 2: EVM client & transaction signer/submitter interface.
   - PR 3: Worker loop, gas bumper & graceful shutdown.
+- **Every PR is linked to its task** in the [GitHub Project](https://github.com/users/jdresdev/projects/1): one issue per PR, `Closes #<n>` in the PR body, and the issue moved to **In review** when the PR is opened.
 
 ## 3. Atomic & Human-Like Commits
 
-**I make the commits myself.** Leave changes uncommitted; after each logical sub-step, propose the exact files to stage and the commit message, so history ends up with one commit per sub-step rather than one giant commit.
+**Claude commits and pushes using my git identity.** Commit each logical sub-step as soon as it is done and push right after, so progress is visible incrementally; never one giant commit per task.
 
 - **Format:** Follow Conventional Commits strictly: `<type>(<scope>): <imperative description>`
   - Types: `feat`, `fix`, `refactor`, `test`, `chore`, `docs`, `ci`, `infra`.
@@ -68,4 +69,5 @@ For every single sub-task in the approved plan:
 1. Implement only the scope of that sub-task.
 2. Run the relevant linter and test suite (`forge test`, `go test -race ./...`, `pnpm test`).
 3. Inspect `git status` and `git diff` to ensure no stray debug logs, temporary files, or unrelated edits are included.
-4. Report the summary, the specific files to stage (never `git add .` / `git add -A`) and the proposed commit message, then wait for me to commit before the next sub-task.
+4. Stage specific files (never `git add .` / `git add -A`), commit with a clean message and push.
+5. Report the commit hash and summary, then proceed to the next sub-task.
