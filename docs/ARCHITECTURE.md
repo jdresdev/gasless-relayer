@@ -1,0 +1,163 @@
+# Architecture
+
+Source of truth for what this repository builds. The original hand-drawn sketch is [`arch.png`](./arch.png); this document refines it and records the design decisions taken on top of it.
+
+## 1. Overview
+
+A **business-agnostic gasless relayer** (meta-transaction infrastructure) on **Sepolia**:
+
+- Users sign an **ERC-2771 `ForwardRequest`** (EIP-712) for a call to **any target contract** that inherits `ERC2771Context` and trusts our forwarder. They never need ETH.
+- The backend validates the request against **sponsorship policies** (which targets and functions we pay for, gas limits, budgets) and queues it.
+- A **relayer pays the gas** and submits the request through the forwarder; the target sees the real user via `_msgSender()`.
+
+The core (forwarder, API, relayer, indexer) knows nothing about any business domain. Domain logic lives only in target contracts; the repo ships **example targets** to demo and test the system end to end.
+
+## 2. Components & stack
+
+| Component | Stack | Responsibility |
+|---|---|---|
+| Contracts (core) | Solidity + Foundry | OpenZeppelin `ERC2771Forwarder`: verifies EIP-712 signatures, sequential per-signer nonces, deadline; appends the signer to calldata |
+| Contracts (examples) | Solidity + Foundry | Sample `ERC2771Context` targets used by tests and the demo app (see D5) |
+| Data API | Node.js + TypeScript + Fastify + viem | Quotes (forwarder nonce, deadline, gas estimate), off-chain validation, policy checks, enqueueing, request status endpoint |
+| Postgres | — | Task queue (`SKIP LOCKED`, no Redis), sponsorship policies and budget usage, relayer accounts and nonces, tx attempts. Ponder uses the same instance in its own schema |
+| Relayer Core | Go | Claims tasks, manages relayer nonces, signs and broadcasts via private RPC, tracks receipts, bumps gas |
+| Indexer | Ponder | Indexes the forwarder's `ExecutedForwardRequest` events with reorg handling; exposes GraphQL (request history per signer) |
+| Frontend | Next.js + Wagmi + RainbowKit | Demo dApp: signs and sends gasless calls to the example targets and tracks each request's lifecycle and the user's history |
+
+Planned layout:
+
+```
+contracts/            Foundry project: forwarder + src/examples/
+services/api/         Data API
+services/relayer/     Go relayer
+services/indexer/     Ponder indexer
+frontend/             Demo dApp + request tracker
+docs/                 Architecture and decisions
+```
+
+## 3. Request flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User (wallet)
+    participant FE as Frontend
+    participant API as Data API
+    participant DB as Postgres
+    participant RL as Relayer (Go)
+    participant RPC as Private RPC
+    participant FW as ERC2771Forwarder
+    participant T as Target contract
+    participant IX as Ponder
+
+    FE->>API: GET quote(from, to, data)
+    API-->>FE: forwarder nonce, deadline, gas estimate
+    U->>FE: sign ForwardRequest (EIP-712)
+    FE->>API: POST {request, signature}
+    API->>API: verify signature, deadline, nonce, policy (target, selector, gas, value=0), eth_call simulation, rate limit
+    API->>DB: reserve budget + INSERT request (QUEUED)
+    RL->>DB: claim with FOR UPDATE SKIP LOCKED (CLAIMED)
+    RL->>DB: reserve relayer nonce, persist signed tx + hash (SUBMITTED)
+    RL->>RPC: broadcast raw tx
+    RPC->>FW: execute(request)
+    FW->>T: call with signer appended to calldata
+    RL->>RPC: poll receipt (bump gas / mark FAILED), settle budget with real gas cost
+    IX->>IX: index ExecutedForwardRequest (reorg-safe)
+    FE->>API: GET request status (CONFIRMED derived from indexer data)
+    FE->>IX: GraphQL: request history for signer
+```
+
+Key differences from the original sketch:
+
+- The API checks **sponsorship policies** and **simulates** the call before enqueueing, so the relayer only pays for allowed calls that will not revert.
+- The relayer **persists the signed tx and its hash before broadcasting** (the sketch broadcast first, then updated the row).
+- The indexer **does not update the API's rows**; confirmation is derived (D1).
+- Pending status (`QUEUED`, `SUBMITTED`, ...) comes from the Data API, since the indexer only knows on-chain facts.
+
+## 4. Request state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> QUEUED: API validated, policy ok, simulated
+    QUEUED --> CLAIMED: relayer claims (SKIP LOCKED + lease)
+    CLAIMED --> QUEUED: lease expired before submit
+    CLAIMED --> SUBMITTED: signed tx persisted, then broadcast
+    SUBMITTED --> SUBMITTED: gas bump (new attempt, same relayer nonce)
+    SUBMITTED --> FAILED: receipt reverted / request expired
+    SUBMITTED --> DROPPED: not mined within timeout
+    SUBMITTED --> CONFIRMED: indexer has the execution (derived)
+    CLAIMED --> FAILED: re-simulation fails / deadline passed
+```
+
+- `CONFIRMED` is **not stored** by the relayer or the API: it is derived from the indexer's tables (D1).
+- Every broadcast is a row in a **tx attempts** table. A gas bump reuses the relayer nonce but produces a **new tx hash**, so a request can have several hashes.
+
+## 5. Design decisions
+
+### D1 — Confirmation ownership
+
+- **Decision:** Ponder writes only to its own schema. A request is `CONFIRMED` when the indexer has the forwarder's `ExecutedForwardRequest(signer, nonce, success=true)` event; the API exposes it through a join/view. Requests are correlated by **`(signer, forwarderNonce)`**, with `UNIQUE(signer, forwarder_nonce)` in the requests table.
+- **Why:** Ponder only rolls back its own tables on reorgs, so writing into API tables from indexer handlers is not reorg-safe. `tx_hash` is not a stable key because gas bumps change it. `ExecutedForwardRequest` is emitted by the forwarder for every target, so correlation stays domain-agnostic.
+- **Rejected:** indexer updating the request row to `CONFIRMED` (two writers on one row, not reorg-safe).
+
+### D2 — Policy-based gas sponsorship
+
+- **Decision:** the relayer pays all gas, but only for requests that match a **sponsorship policy**, stored in Postgres (single operator, seeded by migration/config; no API keys or tenants in the MVP):
+  - allowlist of **target contracts** and, per target, of **function selectors**;
+  - **max gas** per request;
+  - **budgets** in wei per signer and per target over a time window, plus a global cap. The estimated cost is reserved at enqueue and settled with the real cost (`gasUsed × effectiveGasPrice`) from the receipt.
+  - `value` must be `0`: the relayer never funds ETH transfers.
+- **Why:** an agnostic relayer that pays for any call is an open faucet. Policies replace the protection a fixed business domain would have given.
+- **Rejected:** multi-tenant with API keys (auth, onboarding and per-tenant admin are out of MVP scope); user-paid fees in tokens (needs gas/token pricing and couples the core to a payment model).
+
+### D3 — Relayer keys and nonces
+
+- **Decision:** a `relayer_accounts` table (address, next nonce, lease owner, lease expiry) leased with `SKIP LOCKED`, designed for a pool but running **one account (N=1)** in the MVP. **Postgres owns the relayer nonce**; on startup it is reconciled against `eth_getTransactionCount(address, "latest")`. Signing goes through a Go `Signer` interface: `LocalSigner` (key from env) now, KMS-backed later.
+- **Why:** the private RPC does not expose our pending txs, so `"pending"` nonce queries are unreliable; designing for a pool up front avoids rewriting the nonce manager later.
+- **Rejected:** single global EOA with an in-memory mutex (breaks with multiple replicas or restarts).
+- **Scaling note:** with N>1, requests from the same signer must stay on the same account (or wait for earlier nonces), because forwarder nonces are sequential per signer.
+
+### D4 — Network
+
+- **Decision:** Sepolia, broadcasting through Flashbots Protect.
+- **Why:** it is the testnet where a private, MEV-protected RPC is available, so step 5 of the sketch is real.
+
+### D5 — Example targets
+
+- **Decision:** the core ships no business logic; example targets live in `contracts/src/examples/`:
+  - **MVP — minimal example:** a small `ERC2771Context` contract that stores data per `_msgSender()` (e.g. a message registry or counter). Used by integration tests and the demo dApp.
+  - **Milestone 2 — permit example:** an ERC-20 with EIP-2612 `permit` plus a target that pulls tokens via `permit` + `transferFrom(_msgSender(), ...)`, showing "pay with tokens without holding ETH". Adding it touches no core component, only a new contract, a policy row and a demo screen — it doubles as proof that the core is agnostic.
+- **Why:** the hard part of the system is the relayer; a minimal target keeps the MVP focused while still exercising the full flow.
+- **Rejected:** a single domain-specific contract (e.g. a ticket store) as part of the core.
+
+## 6. Invariants
+
+1. **Persist before broadcast:** the signed raw tx, its hash and the relayer nonce are committed to Postgres before the tx is sent. After a crash, `SUBMITTED` attempts without a receipt are re-broadcast (same bytes, same hash).
+2. **Never correlate by `tx_hash`:** use `(signer, forwarderNonce)`.
+3. **One writer per state:** API writes `QUEUED`; relayer writes `CLAIMED`, `SUBMITTED`, `FAILED`, `DROPPED`; only the indexer's data yields `CONFIRMED`.
+4. **Policy before queue:** a request whose target, selector, gas or `value` is outside policy, or whose budget is exhausted, is rejected before enqueueing.
+5. **Simulate before enqueue,** and re-check deadline before submitting.
+6. **Per-signer order:** a request is not submitted while an earlier forwarder nonce of the same signer is still pending.
+7. **Target contracts** use `_msgSender()`, never `msg.sender` or `tx.origin`, and follow CEI + custom errors. Example-specific rules (e.g. wrapping `permit` in `try/catch` + allowance check against front-running) are documented with each example.
+
+## 7. Failure modes
+
+| Scenario | Handling |
+|---|---|
+| Relayer crashes after persisting, before/while broadcasting | On restart, re-broadcast persisted raw tx (idempotent: same hash) |
+| Relayer crashes while holding a claim | Lease expires, request returns to `QUEUED` |
+| Tx dropped by private RPC | After timeout, mark attempt dropped; the relayer nonce must be reused (re-send or replace) or later txs stall |
+| Tx stuck with low gas | Gas bump: new attempt with same nonce and higher fees |
+| Reorg removes a mined execution | Ponder rolls back its tables; derived status goes back to `SUBMITTED` until re-mined |
+| Execution reverts on-chain | Forwarder `execute` reverts; relayer sees failed receipt → `FAILED`; real cost still charged to budget |
+| Target does not trust our forwarder | Forwarder reverts (`ERC2771UntrustfulTarget`); caught by simulation before enqueue |
+| Relayer account out of ETH | Stop claiming, alert; budgets limit exposure |
+| Spam of cheap valid requests | Rate limit + per-signer budget |
+
+## 8. Open questions
+
+- Exact columns of the requests, attempts, accounts, policies and budget-usage tables.
+- Policy format and loading (SQL migration vs seed file), budget window (daily? rolling?) and default values.
+- Required confirmation depth before showing `CONFIRMED` in the UI.
+- Shape of the API status endpoint (polling vs SSE).
+- Flashbots Protect Sepolia endpoint and its tx-status API (needed for `DROPPED` detection) — verify before building the relayer submitter.
