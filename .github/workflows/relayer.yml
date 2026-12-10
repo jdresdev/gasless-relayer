@@ -1,0 +1,46 @@
+name: relayer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - services/relayer/**
+      - .github/workflows/relayer.yml
+  pull_request:
+    paths:
+      - services/relayer/**
+      - .github/workflows/relayer.yml
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: services/relayer
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/relayer/go.mod
+          # No go.sum yet; enable with cache-dependency-path once there are dependencies.
+          cache: false
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.6
+          working-directory: services/relayer
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test -race ./...
