@@ -15,4 +15,9 @@ Business-agnostic gasless relayer: users sign EIP-712 ERC-2771 `ForwardRequest`s
 
 ## Commands
 
-_To be filled in when the first package is scaffolded (build, lint, test, single-test invocation per package)._
+Contracts (run from `contracts/`; dependencies are git submodules: `git submodule update --init --recursive`):
+
+- Build: `forge build`
+- Test: `forge test` (verbose traces: `-vvvv`)
+- Single test: `forge test --mt <testName>` (by contract: `--mc <ContractName>`)
+- Format: `forge fmt` (CI check: `forge fmt --check`)
