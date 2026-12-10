@@ -74,3 +74,22 @@ docker compose stop      # stop, keep data
 docker compose down      # remove the container, keep data
 docker compose down -v   # remove the container and wipe the data
 ```
+
+## Database migrations
+
+The schema lives in plain SQL files in [`db/migrations/`](db/migrations), run with [dbmate](https://github.com/amacneil/dbmate) against `DATABASE_URL`. After each migration dbmate dumps `db/schema.sql`; commit it as a generated artifact.
+
+```sh
+dbmate up          # apply pending migrations
+dbmate rollback    # revert the latest migration
+dbmate status      # list applied and pending migrations
+dbmate new <name>  # create db/migrations/<timestamp>_<name>.sql
+```
+
+The compose Postgres needs `?sslmode=disable` in the URL. Without a local dbmate install, run its Docker image from the repository root:
+
+```sh
+docker run --rm --network host -u "$(id -u):$(id -g)" -v "$PWD/db:/db" \
+  -e DATABASE_URL="postgres://gasless:gasless@127.0.0.1:5432/gasless?sslmode=disable" \
+  ghcr.io/amacneil/dbmate:2 up
+```
