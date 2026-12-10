@@ -1,0 +1,25 @@
+# Local development services. Settings come from .env (see .env.example).
+name: gasless
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-gasless}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gasless}
+      POSTGRES_DB: ${POSTGRES_DB:-gasless}
+    ports:
+      # Loopback only: the dev database is never exposed to the network.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  pgdata:
