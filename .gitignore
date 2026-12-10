@@ -39,3 +39,6 @@ bin/
 *.exe
 *.test
 *.out
+
+# Personal Claude Code guidelines
+CLAUDE.local.md
