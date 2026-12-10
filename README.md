@@ -30,11 +30,24 @@ Directories are created by their scaffolding tasks, so some may not exist yet.
 ## Getting started
 
 ```sh
+git clone --recurse-submodules <repo-url>   # or, in an existing clone:
+git submodule update --init --recursive     # contract dependencies
 corepack enable
 pnpm install
 ```
 
 Per-package commands are documented as each package is added.
+
+### Contracts
+
+From `contracts/`:
+
+```sh
+forge build
+forge test                    # add -vvvv for traces
+forge test --mt <testName>    # single test
+forge fmt                     # --check in CI
+```
 
 ## Local Postgres
 
