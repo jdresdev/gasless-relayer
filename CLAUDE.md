@@ -21,3 +21,11 @@ Contracts (run from `contracts/`; dependencies are git submodules: `git submodul
 - Test: `forge test` (verbose traces: `-vvvv`)
 - Single test: `forge test --mt <testName>` (by contract: `--mc <ContractName>`)
 - Format: `forge fmt` (CI check: `forge fmt --check`)
+
+Relayer (run from `services/relayer/`; Go module, no pnpm):
+
+- Build: `go build ./...`
+- Test: `go test -race ./...`
+- Single test: `go test -race -run <TestName> ./<pkg>/...`
+- Lint: `go vet ./...` and `golangci-lint run` (v2, config in `.golangci.yml`)
+- Run: `go run ./cmd/relayer` (needs `DATABASE_URL`; Ctrl+C shuts down cleanly)

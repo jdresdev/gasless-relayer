@@ -49,6 +49,16 @@ forge test --mt <testName>    # single test
 forge fmt                     # --check in CI
 ```
 
+### Relayer
+
+From `services/relayer/` (configuration and details in its [README](services/relayer/README.md)):
+
+```sh
+go build ./...
+go test -race ./...
+go vet ./... && golangci-lint run
+```
+
 ## Local Postgres
 
 Postgres 16 runs in Docker through [`compose.yaml`](compose.yaml). Settings are read from `.env`; the defaults match [`.env.example`](.env.example).
