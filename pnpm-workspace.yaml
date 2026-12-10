@@ -4,3 +4,8 @@ packages:
   - services/api
   - services/indexer
   - frontend
+
+# Dependencies allowed to run install scripts (pnpm blocks them by default).
+allowBuilds:
+  # Installs the platform-specific binary used by tsx.
+  esbuild: true
