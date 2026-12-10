@@ -103,4 +103,4 @@ Whenever you introduce a language-specific construct for the first time in this 
 
 ## 4. Post-Commit Comprehension Check
 
-After every 2–3 commits (or at the end of an Issue), ask me **1 targeted technical question** about the code we just wrote (e.g., *"What would happen to our Go worker if the PostgreSQL connection drops right after sending the RPC transaction?"*) to verify I truly understand the failure modes before moving to the next issue.
+Only for issues labeled `core-logic` (skip scaffolding, config and infra): after every 2–3 commits (or at the end of the Issue), ask me **1 targeted technical question** about the code we just wrote (e.g., *"What would happen to our Go worker if the PostgreSQL connection drops right after sending the RPC transaction?"*) to verify I truly understand the failure modes before moving to the next issue.
