@@ -28,6 +28,7 @@ Planned layout:
 
 ```
 contracts/            Foundry project: forwarder + src/examples/
+db/migrations/        SQL migrations shared by the API and relayer (D6)
 services/api/         Data API
 services/relayer/     Go relayer
 services/indexer/     Ponder indexer
@@ -96,7 +97,7 @@ stateDiagram-v2
 
 ### D1 — Confirmation ownership
 
-- **Decision:** Ponder writes only to its own schema. A request is `CONFIRMED` when the indexer has the forwarder's `ExecutedForwardRequest(signer, nonce, success=true)` event; the API exposes it through a join/view. Requests are correlated by **`(signer, forwarderNonce)`**, with `UNIQUE(signer, forwarder_nonce)` in the requests table.
+- **Decision:** Ponder writes only to its own schema. A request is `CONFIRMED` when the indexer has the forwarder's `ExecutedForwardRequest(signer, nonce, success=true)` event; the API derives it by joining the indexer's table in its status query (D6). Requests are correlated by **`(signer, forwarderNonce)`**, with `UNIQUE(signer, forwarder_nonce)` in the requests table.
 - **Why:** Ponder only rolls back its own tables on reorgs, so writing into API tables from indexer handlers is not reorg-safe. `tx_hash` is not a stable key because gas bumps change it. `ExecutedForwardRequest` is emitted by the forwarder for every target, so correlation stays domain-agnostic.
 - **Rejected:** indexer updating the request row to `CONFIRMED` (two writers on one row, not reorg-safe).
 
@@ -129,6 +130,21 @@ stateDiagram-v2
   - **Milestone 2 — permit example:** an ERC-20 with EIP-2612 `permit` plus a target that pulls tokens via `permit` + `transferFrom(_msgSender(), ...)`, showing "pay with tokens without holding ETH". Adding it touches no core component, only a new contract, a policy row and a demo screen — it doubles as proof that the core is agnostic.
 - **Why:** the hard part of the system is the relayer; a minimal target keeps the MVP focused while still exercising the full flow.
 - **Rejected:** a single domain-specific contract (e.g. a ticket store) as part of the core.
+
+### D6 — Data access
+
+- **Decision:** SQL is the source of truth for the schema; no service owns it.
+  - **Migrations:** [dbmate](https://github.com/amacneil/dbmate), plain SQL files with `-- migrate:up` / `-- migrate:down` in `db/migrations/`, run against `DATABASE_URL`. `db/schema.sql` is dumped by dbmate and committed as a generated artifact. Ponder manages its own schema and is never touched by these migrations.
+  - **Go (relayer):** `pgx` v5 (`pgxpool`) as driver; [sqlc](https://sqlc.dev) generates typed Go functions from hand-written SQL queries, reading the schema from `db/migrations/`.
+  - **TypeScript (API):** [Kysely](https://kysely.dev) over `pg`; table types generated with `kysely-codegen` from a migrated database.
+  - **Integration tests:** each test suite starts its own Postgres with testcontainers (`testcontainers-go`, `@testcontainers/postgresql`) and applies the migrations with dbmate (Go library / npm binary). The compose Postgres is only for running the stack locally.
+  - **Indexer join:** `CONFIRMED` is derived by joining Ponder's table inside the API's query, not through a view in our migrations: Ponder creates its tables at startup, so a view would depend on objects our migrations cannot guarantee.
+- **Why:** two services in two languages write the same tables, so the schema must not live in either language. sqlc and kysely-codegen both derive types from SQL, so a column change is a migration plus a regeneration, and a type mismatch fails at compile time. The queue relies on explicit SQL (`FOR UPDATE SKIP LOCKED`, leases, transactions) that must stay visible and reviewable.
+- **Rejected:**
+  - goose / golang-migrate: equally SQL-based, but goose ties migrations to the Go service and golang-migrate needs separate up/down files; dbmate is language-neutral and ships for both ecosystems.
+  - Drizzle (TS schema + drizzle-kit): makes TypeScript a second source of truth for a schema that Go also writes.
+  - GORM / ent in Go: hide the SQL exactly where locking and transaction semantics matter.
+  - Reusing the compose Postgres for tests: shared state between suites and a manual setup step before `go test` / `pnpm test`.
 
 ## 6. Invariants
 
