@@ -20,7 +20,7 @@ The core (forwarder, API, relayer, indexer) knows nothing about any business dom
 | Contracts (examples) | Solidity + Foundry | Sample `ERC2771Context` targets used by tests and the demo app (see D5) |
 | Data API | Node.js + TypeScript + Fastify + viem | Quotes (forwarder nonce, deadline, gas estimate), off-chain validation, policy checks, enqueueing, request status endpoint |
 | Postgres | — | Task queue (`SKIP LOCKED`, no Redis), sponsorship policies and budget usage, relayer accounts and nonces, tx attempts. Ponder uses the same instance in its own schema |
-| Relayer Core | Go | Claims tasks, manages relayer nonces, signs and broadcasts via private RPC, tracks receipts, bumps gas |
+| Relayer Core | Go | Claims tasks, manages relayer nonces, signs and broadcasts through a `Broadcaster` (public RPC on Sepolia, D4), tracks receipts, bumps gas |
 | Indexer | Ponder | Indexes the forwarder's `ExecutedForwardRequest` events with reorg handling; exposes GraphQL (request history per signer) |
 | Frontend | Next.js + Wagmi + RainbowKit | Demo dApp: signs and sends gasless calls to the example targets and tracks each request's lifecycle and the user's history |
 
@@ -46,7 +46,7 @@ sequenceDiagram
     participant API as Data API
     participant DB as Postgres
     participant RL as Relayer (Go)
-    participant RPC as Private RPC
+    participant RPC as RPC (Broadcaster)
     participant FW as ERC2771Forwarder
     participant T as Target contract
     participant IX as Ponder
@@ -114,14 +114,23 @@ stateDiagram-v2
 ### D3 — Relayer keys and nonces
 
 - **Decision:** a `relayer_accounts` table (address, next nonce, lease owner, lease expiry) leased with `SKIP LOCKED`, designed for a pool but running **one account (N=1)** in the MVP. **Postgres owns the relayer nonce**; on startup it is reconciled against `eth_getTransactionCount(address, "latest")`. Signing goes through a Go `Signer` interface: `LocalSigner` (key from env) now, KMS-backed later.
-- **Why:** the private RPC does not expose our pending txs, so `"pending"` nonce queries are unreliable; designing for a pool up front avoids rewriting the nonce manager later.
+- **Why:** the node's `"pending"` nonce does not survive restarts, multiple replicas or dropped txs, and private RPCs such as Flashbots Protect only report private pending txs for signed requests (D4); designing for a pool up front avoids rewriting the nonce manager later.
 - **Rejected:** single global EOA with an in-memory mutex (breaks with multiple replicas or restarts).
 - **Scaling note:** with N>1, requests from the same signer must stay on the same account (or wait for earlier nonces), because forwarder nonces are sequential per signer.
 
 ### D4 — Network
 
-- **Decision:** Sepolia, broadcasting through Flashbots Protect.
-- **Why:** it is the testnet where a private, MEV-protected RPC is available, so step 5 of the sketch is real.
+- **Decision:** Sepolia, broadcasting through a **public RPC** (e.g. Alchemy, Infura) behind a Go `Broadcaster` interface. Flashbots Protect is a future `Broadcaster` implementation for mainnet.
+- **Why:** Flashbots Protect only supports Ethereum mainnet: its docs list no testnet and `rpc-sepolia.flashbots.net` no longer resolves (verified 2026-12-10). On a testnet there is no real MEV to protect against, so a public RPC loses nothing that matters, and the interface keeps the submitter independent of the transport.
+- **Sepolia behaviour the relayer relies on:**
+  - **Gas bump:** a replacement with the same nonce must raise both `maxFeePerGas` and `maxPriorityFeePerGas` by at least 10% (geth's default replacement rule).
+  - **Drop detection:** an attempt is `DROPPED` when, after a timeout, `eth_getTransactionByHash` returns `null` and the account's `"latest"` nonce has not passed the attempt's nonce. No proprietary status API is needed.
+- **Flashbots Protect notes for the mainnet `Broadcaster`** ([docs](https://docs.flashbots.net/flashbots-protect/overview)):
+  - Retries a tx for 25 blocks, then reports `FAILED`; the status API (`protect.flashbots.net/tx/<hash>`) keeps each tx for 45 minutes, then returns `UNKNOWN`.
+  - Reverting txs are not included (no gas paid) unless `canRevert=true`.
+  - `eth_getTransactionCount("pending")` only counts private txs if the request is signed (`X-Flashbots-Signature`).
+  - Cancellation is a same-nonce self-transfer with empty data; same-nonce speed-ups are not documented and must be tested before relying on gas bumping.
+- **Rejected:** mainnet with Flashbots Protect (real ETH cost for a demo); another private testnet RPC (none found that supports Sepolia).
 
 ### D5 — Example targets
 
@@ -183,7 +192,7 @@ Each table's migration PR finalizes its columns against this draft.
 |---|---|
 | Relayer crashes after persisting, before/while broadcasting | On restart, re-broadcast persisted raw tx (idempotent: same hash) |
 | Relayer crashes while holding a claim | Lease expires, request returns to `QUEUED` |
-| Tx dropped by private RPC | After timeout, mark attempt dropped; the relayer nonce must be reused (re-send or replace) or later txs stall |
+| Tx dropped from the mempool | After timeout, if the tx is unknown to the node and its nonce is unused, mark the attempt dropped; the relayer nonce must be reused (re-send or replace) or later txs stall |
 | Tx stuck with low gas | Gas bump: new attempt with same nonce and higher fees |
 | Reorg removes a mined execution | Ponder rolls back its tables; derived status goes back to `SUBMITTED` until re-mined |
 | Execution reverts on-chain | Forwarder `execute` reverts; relayer sees failed receipt → `FAILED`; real cost still charged to budget |
@@ -197,4 +206,3 @@ Each table's migration PR finalizes its columns against this draft.
 - Policy format and loading (SQL migration vs seed file), budget window (daily? rolling?) and default values.
 - Required confirmation depth before showing `CONFIRMED` in the UI.
 - Shape of the API status endpoint (polling vs SSE).
-- Flashbots Protect Sepolia endpoint and its tx-status API (needed for `DROPPED` detection) — verify before building the relayer submitter.
