@@ -35,3 +35,29 @@ pnpm install
 ```
 
 Per-package commands are documented as each package is added.
+
+## Local Postgres
+
+Postgres 16 runs in Docker through [`compose.yaml`](compose.yaml). Settings are read from `.env`; the defaults match [`.env.example`](.env.example).
+
+```sh
+cp .env.example .env
+docker compose up -d --wait   # returns once the healthcheck passes
+docker compose ps             # STATUS shows "(healthy)"
+```
+
+Connect with the documented URL (`DATABASE_URL` in `.env`):
+
+```sh
+psql postgres://gasless:gasless@127.0.0.1:5432/gasless
+# without a local psql client:
+docker compose exec postgres psql -U gasless -d gasless
+```
+
+The port is bound to `127.0.0.1` only. Data lives in the `pgdata` named volume.
+
+```sh
+docker compose stop      # stop, keep data
+docker compose down      # remove the container, keep data
+docker compose down -v   # remove the container and wipe the data
+```
