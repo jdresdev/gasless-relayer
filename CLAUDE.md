@@ -21,3 +21,10 @@ Contracts (run from `contracts/`; dependencies are git submodules: `git submodul
 - Test: `forge test` (verbose traces: `-vvvv`)
 - Single test: `forge test --mt <testName>` (by contract: `--mc <ContractName>`)
 - Format: `forge fmt` (CI check: `forge fmt --check`)
+
+Data API (run from `services/api/`; install dependencies from the repo root with `pnpm install`):
+
+- Dev server: `pnpm dev` (build: `pnpm build`, run compiled: `pnpm start`)
+- Test: `pnpm test` (single test: `pnpm test -t "<test name>"`, single file: `pnpm test test/health.test.ts`)
+- Lint and format check: `pnpm lint` (fix formatting: `pnpm format`)
+- Typecheck: `pnpm typecheck`
