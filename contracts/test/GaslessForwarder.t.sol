@@ -13,14 +13,14 @@ contract GaslessForwarderTest is ForwardRequestSigner {
     ERC2771RecipientMock internal target;
 
     address internal relayer = makeAddr("relayer");
-    address internal alice;
-    uint256 internal aliceKey;
+    address internal user;
+    uint256 internal userKey;
 
     /// @notice Deploys a fresh forwarder and a target that trusts it for every test.
     function setUp() public {
         forwarder = new GaslessForwarder();
         target = new ERC2771RecipientMock(address(forwarder));
-        (alice, aliceKey) = makeAddrAndKey("alice");
+        (user, userKey) = makeAddrAndKey("user");
     }
 
     /// @notice The EIP-712 domain matches what off-chain signers are configured with.
@@ -36,32 +36,32 @@ contract GaslessForwarderTest is ForwardRequestSigner {
 
     /// @notice A request signed by `from` executes as `from`, consumes the nonce and emits the event.
     function test_Execute_ValidRequest() public {
-        ERC2771Forwarder.ForwardRequestData memory request = _signedRecordRequest(address(target), 42, aliceKey);
+        ERC2771Forwarder.ForwardRequestData memory request = _signedRecordRequest(address(target), 42, userKey);
         assertTrue(forwarder.verify(request));
 
         vm.expectEmit(address(forwarder));
-        emit ERC2771Forwarder.ExecutedForwardRequest(alice, 0, true);
+        emit ERC2771Forwarder.ExecutedForwardRequest(user, 0, true);
         vm.prank(relayer);
         forwarder.execute(request);
 
-        assertEq(target.lastSender(), alice);
+        assertEq(target.lastSender(), user);
         assertEq(target.lastNumber(), 42);
-        assertEq(forwarder.nonces(alice), 1);
+        assertEq(forwarder.nonces(user), 1);
     }
 
-    /// @notice A request for `alice` signed by another key is rejected.
+    /// @notice A request for `user` signed by another key is rejected.
     function test_RevertWhen_SignedByAnotherKey() public {
-        (address bob, uint256 bobKey) = makeAddrAndKey("bob");
-        ERC2771Forwarder.ForwardRequestData memory request = _signedRecordRequest(address(target), 42, bobKey);
+        (address attacker, uint256 attackerKey) = makeAddrAndKey("attacker");
+        ERC2771Forwarder.ForwardRequestData memory request = _signedRecordRequest(address(target), 42, attackerKey);
 
-        vm.expectRevert(abi.encodeWithSelector(ERC2771Forwarder.ERC2771ForwarderInvalidSigner.selector, bob, alice));
+        vm.expectRevert(abi.encodeWithSelector(ERC2771Forwarder.ERC2771ForwarderInvalidSigner.selector, attacker, user));
         vm.prank(relayer);
         forwarder.execute(request);
     }
 
     /// @notice A request is rejected once its deadline has passed.
     function test_RevertWhen_DeadlineExpired() public {
-        ERC2771Forwarder.ForwardRequestData memory request = _signedRecordRequest(address(target), 42, aliceKey);
+        ERC2771Forwarder.ForwardRequestData memory request = _signedRecordRequest(address(target), 42, userKey);
         vm.warp(uint256(request.deadline) + 1);
 
         vm.expectRevert(
@@ -73,7 +73,7 @@ contract GaslessForwarderTest is ForwardRequestSigner {
 
     /// @notice Re-submitting an executed request fails: the nonce moved, so the signature recovers another address.
     function test_RevertWhen_NonceReplayed() public {
-        ERC2771Forwarder.ForwardRequestData memory request = _signedRecordRequest(address(target), 42, aliceKey);
+        ERC2771Forwarder.ForwardRequestData memory request = _signedRecordRequest(address(target), 42, userKey);
         vm.prank(relayer);
         forwarder.execute(request);
 
@@ -85,7 +85,7 @@ contract GaslessForwarderTest is ForwardRequestSigner {
     /// @notice Calls to a target that does not trust this forwarder are rejected.
     function test_RevertWhen_TargetDoesNotTrustForwarder() public {
         ERC2771RecipientMock untrusting = new ERC2771RecipientMock(makeAddr("otherForwarder"));
-        ERC2771Forwarder.ForwardRequestData memory request = _signedRecordRequest(address(untrusting), 42, aliceKey);
+        ERC2771Forwarder.ForwardRequestData memory request = _signedRecordRequest(address(untrusting), 42, userKey);
 
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -99,23 +99,23 @@ contract GaslessForwarderTest is ForwardRequestSigner {
     /// @notice `msg.value` must equal the signed `value`.
     function test_RevertWhen_ValueMismatch() public {
         ERC2771Forwarder.ForwardRequestData memory request = _buildRequest(
-            alice, address(target), 1 ether, GAS, _deadline(), abi.encodeCall(ERC2771RecipientMock.record, (42))
+            user, address(target), 1 ether, GAS, _deadline(), abi.encodeCall(ERC2771RecipientMock.record, (42))
         );
-        request = _signRequest(forwarder, request, aliceKey);
+        request = _signRequest(forwarder, request, userKey);
 
         vm.expectRevert(abi.encodeWithSelector(ERC2771Forwarder.ERC2771ForwarderMismatchedValue.selector, 1 ether, 0));
         vm.prank(relayer);
         forwarder.execute(request);
     }
 
-    /// @notice Builds a request from `alice` calling `record(number)` on `to`, signed with `key`.
+    /// @notice Builds a request from `user` calling `record(number)` on `to`, signed with `key`.
     function _signedRecordRequest(address to, uint256 number, uint256 key)
         internal
         view
         returns (ERC2771Forwarder.ForwardRequestData memory)
     {
         ERC2771Forwarder.ForwardRequestData memory request =
-            _buildRequest(alice, to, 0, GAS, _deadline(), abi.encodeCall(ERC2771RecipientMock.record, (number)));
+            _buildRequest(user, to, 0, GAS, _deadline(), abi.encodeCall(ERC2771RecipientMock.record, (number)));
         return _signRequest(forwarder, request, key);
     }
 
