@@ -146,6 +146,27 @@ stateDiagram-v2
   - GORM / ent in Go: hide the SQL exactly where locking and transaction semantics matter.
   - Reusing the compose Postgres for tests: shared state between suites and a manual setup step before `go test` / `pnpm test`.
 
+### Data model (draft)
+
+Column conventions:
+
+- **Addresses and hashes:** `text`, lowercase `0x` hex with a `CHECK` on the format. Ponder stores them the same way, so the D1 join on `(signer, forwarder_nonce)` needs no conversion and can use indexes.
+- **`uint256` values** (forwarder nonce, wei amounts, fees): `numeric(78,0)`, as Ponder does. Gas amounts and relayer nonces fit in `bigint`.
+- **Calldata, signatures, raw txs:** `bytea`.
+- **Status columns:** `text` + `CHECK`, easier to evolve than a Postgres `ENUM`.
+- **Ids:** `uuid` for requests (exposed by the API, not enumerable), `bigint` identity for internal tables. Times are `timestamptz`; `deadline` keeps the signed `uint48` as `bigint` so the request can be re-encoded byte for byte.
+
+| Table | Columns | Constraints |
+|---|---|---|
+| `relay_requests` | `id`, `signer`, `forwarder_nonce`, `target`, `value`, `gas`, `deadline`, `data`, `signature`, `policy_id`, `reserved_wei`, `status`, `claimed_by`, `lease_until`, `last_error`, `created_at`, `updated_at` | `UNIQUE(signer, forwarder_nonce)`; `CHECK(value = 0)` (D2); partial index on `QUEUED` rows for the claim query |
+| `tx_attempts` | `id`, `request_id`, `relayer_address`, `relayer_nonce`, `tx_hash`, `raw_tx`, `max_fee_per_gas`, `max_priority_fee_per_gas`, `status`, `sent_at`, `gas_used`, `effective_gas_price`, `block_number` | `UNIQUE(tx_hash)`; several rows per request may share `(relayer_address, relayer_nonce)` (gas bumps) |
+| `relayer_accounts` | `address`, `next_nonce`, `leased_by`, `lease_until` | PK `address` |
+| `sponsorship_policies` | `id`, `target`, `max_gas`, `signer_budget_wei`, `target_budget_wei`, `enabled` | `UNIQUE(target)` |
+| `policy_selectors` | `policy_id`, `selector` | PK `(policy_id, selector)` |
+| `budget_usage` | `scope` (`GLOBAL`/`TARGET`/`SIGNER`), `scope_key`, `window_start`, `reserved_wei`, `spent_wei` | PK `(scope, scope_key, window_start)` |
+
+Each table's migration PR finalizes its columns against this draft.
+
 ## 6. Invariants
 
 1. **Persist before broadcast:** the signed raw tx, its hash and the relayer nonce are committed to Postgres before the tx is sent. After a crash, `SUBMITTED` attempts without a receipt are re-broadcast (same bytes, same hash).
@@ -172,7 +193,7 @@ stateDiagram-v2
 
 ## 8. Open questions
 
-- Exact columns of the requests, attempts, accounts, policies and budget-usage tables.
+- Data model: where the global budget cap lives, and receipt fields on `tx_attempts` vs a separate table (draft in §5).
 - Policy format and loading (SQL migration vs seed file), budget window (daily? rolling?) and default values.
 - Required confirmation depth before showing `CONFIRMED` in the UI.
 - Shape of the API status endpoint (polling vs SSE).
