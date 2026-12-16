@@ -12,6 +12,7 @@ Business-agnostic gasless relayer: users sign EIP-712 ERC-2771 `ForwardRequest`s
 
 - Code, code comments, READMEs, docs, commit messages and GitHub artifacts (issues, project, milestones, labels, PRs) in **English**; all conversation and discussion with the user in **Spanish**.
 - Branching, commits, PR size and issue linking: follow [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- Pull requests: the description is at most two sentences saying what the PR does, plus Closes #<n>. No test logs, checklists or long summaries. Do not post PR comments unless the user asks.
 
 ## Commands
 
