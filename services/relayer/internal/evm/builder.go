@@ -67,10 +67,24 @@ func NewBuilder(client Client, cfg Config) (*Builder, error) {
 	return &Builder{client: client, cfg: cfg, forwarder: forwarder.NewGaslessForwarder()}, nil
 }
 
-// BuildExecute returns the unsigned transaction that submits req through the forwarder with the given relayer
-// nonce. It fails, without building anything, when the gas estimation fails (for example because the request
-// would revert) or when the fee ceiling is exceeded.
-func (b *Builder) BuildExecute(ctx context.Context, req db.RelayRequest, nonce uint64) (*types.Transaction, error) {
+// Prepared is an execute transaction that only lacks its nonce. Preparing needs the node (gas estimate, fees)
+// while the nonce comes from the database, so the two steps are separate: the caller can talk to the node
+// first and then keep its database transaction short.
+type Prepared struct {
+	tx types.DynamicFeeTx
+}
+
+// WithNonce returns the unsigned transaction with the given relayer nonce. It can be called many times.
+func (p *Prepared) WithNonce(nonce uint64) *types.Transaction {
+	tx := p.tx
+	tx.Nonce = nonce
+	return types.NewTx(&tx)
+}
+
+// Prepare builds the execute transaction for req without a nonce. It fails, without building anything, when
+// the gas estimation fails (for example because the request would revert) or when the fee ceiling is
+// exceeded.
+func (b *Builder) Prepare(ctx context.Context, req db.RelayRequest) (*Prepared, error) {
 	data, err := forwardRequest(req)
 	if err != nil {
 		return nil, err
@@ -93,16 +107,25 @@ func (b *Builder) BuildExecute(ctx context.Context, req db.RelayRequest, nonce u
 		return nil, err
 	}
 
-	return types.NewTx(&types.DynamicFeeTx{
+	return &Prepared{tx: types.DynamicFeeTx{
 		ChainID:   b.cfg.ChainID,
-		Nonce:     nonce,
 		GasTipCap: tip,
 		GasFeeCap: maxFee,
 		Gas:       gas,
 		To:        &b.cfg.Forwarder,
 		Value:     data.Value,
 		Data:      calldata,
-	}), nil
+	}}, nil
+}
+
+// BuildExecute returns the unsigned transaction that submits req through the forwarder with the given relayer
+// nonce. It is Prepare followed by WithNonce.
+func (b *Builder) BuildExecute(ctx context.Context, req db.RelayRequest, nonce uint64) (*types.Transaction, error) {
+	prepared, err := b.Prepare(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.WithNonce(nonce), nil
 }
 
 // fees returns the max priority fee and max fee per gas: the tip is the node's suggestion but never below
