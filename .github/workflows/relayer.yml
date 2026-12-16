@@ -27,8 +27,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: services/relayer/go.mod
-          # No go.sum yet; enable with cache-dependency-path once there are dependencies.
-          cache: false
+          cache-dependency-path: services/relayer/go.sum
 
       - name: Vet
         run: go vet ./...
