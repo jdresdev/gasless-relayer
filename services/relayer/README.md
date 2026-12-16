@@ -19,6 +19,7 @@ Read from the environment at startup; invalid values abort with every error list
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `DATABASE_URL` | yes | — | Postgres connection string (`postgres://` or `postgresql://`) |
+| `RELAYER_PRIVATE_KEY` | yes | | Hex secp256k1 key (32 bytes, optional `0x` prefix) of the account that signs and pays for transactions. Never logged or printed. Use a dedicated key funded only for the relayer |
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn` or `error` |
 
 Logs are JSON lines on stderr (`log/slog`).
@@ -33,7 +34,7 @@ go test -race ./...
 go test -race -run <TestName> ./...   # single test
 go vet ./...
 golangci-lint run                     # config in .golangci.yml (v2)
-DATABASE_URL=postgres://gasless:gasless@127.0.0.1:5432/gasless go run ./cmd/relayer
+DATABASE_URL=postgres://gasless:gasless@127.0.0.1:5432/gasless RELAYER_PRIVATE_KEY=<hex key> go run ./cmd/relayer
 sqlc generate                         # after changing db/migrations/ or internal/db/queries/
 ```
 

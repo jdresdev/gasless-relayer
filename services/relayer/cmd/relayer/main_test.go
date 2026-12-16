@@ -9,7 +9,11 @@ import (
 )
 
 func TestRunStopsWhenContextIsCancelled(t *testing.T) {
-	env := map[string]string{"DATABASE_URL": "postgres://gasless:gasless@127.0.0.1:5432/gasless"}
+	env := map[string]string{
+		"DATABASE_URL": "postgres://gasless:gasless@127.0.0.1:5432/gasless",
+		// Throwaway key, not used anywhere.
+		"RELAYER_PRIVATE_KEY": "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318",
+	}
 	var logs bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 
