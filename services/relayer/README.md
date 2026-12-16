@@ -16,6 +16,7 @@ Go service that claims queued forward requests from Postgres, signs and broadcas
 | `internal/accounts/` | Leases relayer accounts and hands out Postgres-owned nonces, reconciled with the chain |
 | `internal/submitter/` | Signs a claimed request, stores the signed tx before broadcasting it and re-sends stored txs on startup |
 | `internal/broadcast/` | Sends signed transactions through a public JSON-RPC endpoint (`eth_sendRawTransaction`) |
+| `internal/tracker/` | Follows pending attempts until mined: records the receipt, marks reverted requests `FAILED` |
 | `internal/testdb/` | Throwaway Postgres (testcontainers) with the migrations applied, for integration tests |
 
 ## Configuration
