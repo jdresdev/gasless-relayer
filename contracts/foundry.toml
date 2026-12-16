@@ -24,4 +24,10 @@ quote_style = "double"
 number_underscore = "thousands"
 sort_imports = true
 
+[rpc_endpoints]
+sepolia = "${SEPOLIA_RPC_URL}"
+
+[etherscan]
+sepolia = { key = "${ETHERSCAN_API_KEY}", chain = 11155111 }
+
 # See https://getfoundry.sh/config/reference/ for all options.
