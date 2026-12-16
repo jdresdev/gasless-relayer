@@ -38,6 +38,18 @@ pnpm install
 
 Per-package commands are documented as each package is added.
 
+### Check only what changed
+
+From the repository root:
+
+```sh
+pnpm test:changed             # projects changed against origin/main, plus uncommitted work
+pnpm test:changed --all       # every project
+pnpm test:changed --base dev  # changed against another ref
+```
+
+It maps changed files to their project (`api`, `indexer`, `relayer`, `contracts`) and runs its checks: typecheck and tests for the Node packages, `go vet` and `go test -race` for the relayer (a change under `db/` also runs the relayer tests, which apply the migrations), and `forge test` for the contracts. It needs Docker for the relayer and Foundry for the contracts.
+
 ### Contracts
 
 From `contracts/`:
