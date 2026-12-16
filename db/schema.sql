@@ -34,6 +34,38 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: budget_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.budget_usage (
+    scope text NOT NULL,
+    scope_key text NOT NULL,
+    window_start timestamp with time zone NOT NULL,
+    reserved_wei numeric(78,0) DEFAULT 0 NOT NULL,
+    spent_wei numeric(78,0) DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT budget_usage_amounts_range CHECK (((reserved_wei >= (0)::numeric) AND (spent_wei >= (0)::numeric))),
+    CONSTRAINT budget_usage_scope CHECK ((scope = ANY (ARRAY['GLOBAL'::text, 'TARGET'::text, 'SIGNER'::text]))),
+    CONSTRAINT budget_usage_scope_key CHECK (
+CASE scope
+    WHEN 'GLOBAL'::text THEN (scope_key = 'global'::text)
+    ELSE (scope_key ~ '^0x[0-9a-f]{40}$'::text)
+END)
+);
+
+
+--
+-- Name: policy_selectors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.policy_selectors (
+    policy_id bigint NOT NULL,
+    selector text NOT NULL,
+    CONSTRAINT policy_selectors_selector_format CHECK ((selector ~ '^0x[0-9a-f]{8}$'::text))
+);
+
+
+--
 -- Name: relay_requests; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -100,6 +132,54 @@ CREATE TABLE public.schema_migrations (
 
 
 --
+-- Name: sponsorship_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sponsorship_policies (
+    id bigint NOT NULL,
+    target text NOT NULL,
+    max_gas bigint NOT NULL,
+    signer_budget_wei numeric(78,0) NOT NULL,
+    target_budget_wei numeric(78,0) NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sponsorship_policies_budgets_range CHECK (((signer_budget_wei >= (0)::numeric) AND (target_budget_wei >= (0)::numeric))),
+    CONSTRAINT sponsorship_policies_max_gas_positive CHECK ((max_gas > 0)),
+    CONSTRAINT sponsorship_policies_target_format CHECK ((target ~ '^0x[0-9a-f]{40}$'::text))
+);
+
+
+--
+-- Name: sponsorship_policies_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sponsorship_policies ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sponsorship_policies_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: sponsorship_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sponsorship_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    global_budget_wei numeric(78,0) NOT NULL,
+    budget_window_seconds integer NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sponsorship_settings_global_budget_range CHECK ((global_budget_wei >= (0)::numeric)),
+    CONSTRAINT sponsorship_settings_singleton CHECK (singleton),
+    CONSTRAINT sponsorship_settings_window_positive CHECK ((budget_window_seconds > 0))
+);
+
+
+--
 -- Name: tx_attempts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -146,6 +226,22 @@ ALTER TABLE public.tx_attempts ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY 
 
 
 --
+-- Name: budget_usage budget_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.budget_usage
+    ADD CONSTRAINT budget_usage_pkey PRIMARY KEY (scope, scope_key, window_start);
+
+
+--
+-- Name: policy_selectors policy_selectors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.policy_selectors
+    ADD CONSTRAINT policy_selectors_pkey PRIMARY KEY (policy_id, selector);
+
+
+--
 -- Name: relay_requests relay_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -175,6 +271,30 @@ ALTER TABLE ONLY public.relayer_accounts
 
 ALTER TABLE ONLY public.schema_migrations
     ADD CONSTRAINT schema_migrations_pkey PRIMARY KEY (version);
+
+
+--
+-- Name: sponsorship_policies sponsorship_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sponsorship_policies
+    ADD CONSTRAINT sponsorship_policies_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sponsorship_policies sponsorship_policies_target_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sponsorship_policies
+    ADD CONSTRAINT sponsorship_policies_target_key UNIQUE (target);
+
+
+--
+-- Name: sponsorship_settings sponsorship_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sponsorship_settings
+    ADD CONSTRAINT sponsorship_settings_pkey PRIMARY KEY (singleton);
 
 
 --
@@ -229,6 +349,13 @@ CREATE INDEX tx_attempts_request_idx ON public.tx_attempts USING btree (request_
 
 
 --
+-- Name: budget_usage budget_usage_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER budget_usage_set_updated_at BEFORE UPDATE ON public.budget_usage FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
 -- Name: relay_requests relay_requests_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -243,10 +370,40 @@ CREATE TRIGGER relayer_accounts_set_updated_at BEFORE UPDATE ON public.relayer_a
 
 
 --
+-- Name: sponsorship_policies sponsorship_policies_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sponsorship_policies_set_updated_at BEFORE UPDATE ON public.sponsorship_policies FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: sponsorship_settings sponsorship_settings_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sponsorship_settings_set_updated_at BEFORE UPDATE ON public.sponsorship_settings FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
 -- Name: tx_attempts tx_attempts_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER tx_attempts_set_updated_at BEFORE UPDATE ON public.tx_attempts FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: policy_selectors policy_selectors_policy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.policy_selectors
+    ADD CONSTRAINT policy_selectors_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES public.sponsorship_policies(id) ON DELETE CASCADE;
+
+
+--
+-- Name: relay_requests relay_requests_policy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.relay_requests
+    ADD CONSTRAINT relay_requests_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES public.sponsorship_policies(id);
 
 
 --
@@ -278,4 +435,5 @@ ALTER TABLE ONLY public.tx_attempts
 
 INSERT INTO public.schema_migrations (version) VALUES
     ('20261210162750'),
-    ('20261216090000');
+    ('20261216090000'),
+    ('20261216100000');
