@@ -47,6 +47,7 @@ forge build
 forge test                    # add -vvvv for traces
 forge test --mt <testName>    # single test
 forge fmt                     # --check in CI
+bash script/export-abi.sh     # regenerate contracts/abi/ after changing a contract
 ```
 
 ### Relayer

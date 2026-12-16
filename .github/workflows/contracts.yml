@@ -43,3 +43,7 @@ jobs:
 
       - name: Test
         run: forge test -vvv
+      - name: Check ABIs are up to date
+        run: |
+          bash script/export-abi.sh
+          git diff --exit-code -- abi
