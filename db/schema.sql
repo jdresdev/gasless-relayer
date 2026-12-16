@@ -1,6 +1,6 @@
 \restrict dbmate
 
--- Dumped from database version 16.15
+-- Dumped from database version 16.16
 -- Dumped by pg_dump version 18.7
 
 SET statement_timeout = 0;
@@ -74,11 +74,74 @@ END),
 
 
 --
+-- Name: relayer_accounts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.relayer_accounts (
+    address text NOT NULL,
+    next_nonce bigint DEFAULT 0 NOT NULL,
+    leased_by text,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT relayer_accounts_address_format CHECK ((address ~ '^0x[0-9a-f]{40}$'::text)),
+    CONSTRAINT relayer_accounts_lease CHECK (((leased_by IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT relayer_accounts_next_nonce_range CHECK ((next_nonce >= 0))
+);
+
+
+--
 -- Name: schema_migrations; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.schema_migrations (
     version character varying NOT NULL
+);
+
+
+--
+-- Name: tx_attempts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tx_attempts (
+    id bigint NOT NULL,
+    request_id uuid NOT NULL,
+    relayer_address text NOT NULL,
+    relayer_nonce bigint NOT NULL,
+    tx_hash text NOT NULL,
+    raw_tx bytea NOT NULL,
+    max_fee_per_gas numeric(78,0) NOT NULL,
+    max_priority_fee_per_gas numeric(78,0) NOT NULL,
+    status text DEFAULT 'PENDING'::text NOT NULL,
+    sent_at timestamp with time zone,
+    gas_used bigint,
+    effective_gas_price numeric(78,0),
+    block_number bigint,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tx_attempts_fees_range CHECK (((max_fee_per_gas >= (0)::numeric) AND (max_priority_fee_per_gas >= (0)::numeric) AND (max_priority_fee_per_gas <= max_fee_per_gas))),
+    CONSTRAINT tx_attempts_receipt CHECK (
+CASE
+    WHEN (status = ANY (ARRAY['SUCCEEDED'::text, 'REVERTED'::text])) THEN ((gas_used IS NOT NULL) AND (effective_gas_price IS NOT NULL) AND (block_number IS NOT NULL))
+    ELSE ((gas_used IS NULL) AND (effective_gas_price IS NULL) AND (block_number IS NULL))
+END),
+    CONSTRAINT tx_attempts_relayer_nonce_range CHECK ((relayer_nonce >= 0)),
+    CONSTRAINT tx_attempts_status CHECK ((status = ANY (ARRAY['PENDING'::text, 'REPLACED'::text, 'SUCCEEDED'::text, 'REVERTED'::text, 'DROPPED'::text]))),
+    CONSTRAINT tx_attempts_tx_hash_format CHECK ((tx_hash ~ '^0x[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: tx_attempts_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tx_attempts ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.tx_attempts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -99,11 +162,35 @@ ALTER TABLE ONLY public.relay_requests
 
 
 --
+-- Name: relayer_accounts relayer_accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.relayer_accounts
+    ADD CONSTRAINT relayer_accounts_pkey PRIMARY KEY (address);
+
+
+--
 -- Name: schema_migrations schema_migrations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.schema_migrations
     ADD CONSTRAINT schema_migrations_pkey PRIMARY KEY (version);
+
+
+--
+-- Name: tx_attempts tx_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tx_attempts
+    ADD CONSTRAINT tx_attempts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: tx_attempts tx_attempts_tx_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tx_attempts
+    ADD CONSTRAINT tx_attempts_tx_hash_key UNIQUE (tx_hash);
 
 
 --
@@ -121,10 +208,61 @@ CREATE INDEX relay_requests_queued_idx ON public.relay_requests USING btree (cre
 
 
 --
+-- Name: tx_attempts_nonce_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tx_attempts_nonce_idx ON public.tx_attempts USING btree (relayer_address, relayer_nonce);
+
+
+--
+-- Name: tx_attempts_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tx_attempts_pending_idx ON public.tx_attempts USING btree (created_at) WHERE (status = 'PENDING'::text);
+
+
+--
+-- Name: tx_attempts_request_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tx_attempts_request_idx ON public.tx_attempts USING btree (request_id);
+
+
+--
 -- Name: relay_requests relay_requests_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER relay_requests_set_updated_at BEFORE UPDATE ON public.relay_requests FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: relayer_accounts relayer_accounts_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER relayer_accounts_set_updated_at BEFORE UPDATE ON public.relayer_accounts FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: tx_attempts tx_attempts_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tx_attempts_set_updated_at BEFORE UPDATE ON public.tx_attempts FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: tx_attempts tx_attempts_relayer_address_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tx_attempts
+    ADD CONSTRAINT tx_attempts_relayer_address_fkey FOREIGN KEY (relayer_address) REFERENCES public.relayer_accounts(address);
+
+
+--
+-- Name: tx_attempts tx_attempts_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tx_attempts
+    ADD CONSTRAINT tx_attempts_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.relay_requests(id);
 
 
 --
@@ -139,4 +277,5 @@ CREATE TRIGGER relay_requests_set_updated_at BEFORE UPDATE ON public.relay_reque
 --
 
 INSERT INTO public.schema_migrations (version) VALUES
-    ('20261210162750');
+    ('20261210162750'),
+    ('20261216090000');
