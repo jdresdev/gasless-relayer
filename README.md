@@ -49,6 +49,17 @@ forge test --mt <testName>    # single test
 forge fmt                     # --check in CI
 ```
 
+Deploy `GaslessForwarder` and `ExampleRegistry` to Sepolia (the deployer key is never read from the repo or the script):
+
+```sh
+cast wallet import sepolia-deployer --interactive   # once: stores an encrypted keystore
+export SEPOLIA_RPC_URL=<public sepolia rpc url>
+export ETHERSCAN_API_KEY=<etherscan api key>
+forge script script/Deploy.s.sol:Deploy --rpc-url sepolia --account sepolia-deployer --broadcast --verify
+```
+
+Record the addresses, block numbers and commit hash in `docs/deployments.md` after each deployment.
+
 ### Relayer
 
 From `services/relayer/` (configuration and details in its [README](services/relayer/README.md)):
