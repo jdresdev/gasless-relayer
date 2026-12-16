@@ -4,6 +4,9 @@
   "description": "Business-agnostic gasless relayer monorepo",
   "license": "MIT",
   "packageManager": "pnpm@11.1.3",
+  "scripts": {
+    "test:changed": "node scripts/test-changed.mjs"
+  },
   "engines": {
     "node": ">=22"
   }
