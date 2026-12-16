@@ -173,6 +173,7 @@ Column conventions:
 | `sponsorship_policies` | `id`, `target`, `max_gas`, `signer_budget_wei`, `target_budget_wei`, `enabled` | `UNIQUE(target)` |
 | `policy_selectors` | `policy_id`, `selector` | PK `(policy_id, selector)` |
 | `budget_usage` | `scope` (`GLOBAL`/`TARGET`/`SIGNER`), `scope_key`, `window_start`, `reserved_wei`, `spent_wei` | PK `(scope, scope_key, window_start)` |
+| `sponsorship_settings` | `singleton`, `global_budget_wei`, `budget_window_seconds` | Single row (`CHECK(singleton)`): the global cap and the window length shared by all budgets |
 
 Each table's migration PR finalizes its columns against this draft.
 
