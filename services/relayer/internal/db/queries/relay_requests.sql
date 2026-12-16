@@ -24,3 +24,13 @@ SET status = 'QUEUED',
     lease_until = NULL
 WHERE status = 'CLAIMED'
   AND lease_until < now();
+
+-- name: MarkRequestSubmitted :execrows
+-- Moves a request this worker claimed to SUBMITTED. It touches nothing if the claim was lost.
+UPDATE relay_requests
+SET status = 'SUBMITTED',
+    claimed_by = NULL,
+    lease_until = NULL
+WHERE id = @id
+  AND status = 'CLAIMED'
+  AND claimed_by = @owner::text;
