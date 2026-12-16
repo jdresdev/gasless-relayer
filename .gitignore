@@ -27,6 +27,7 @@ next-env.d.ts
 # Ponder
 .ponder/
 generated/
+ponder-env.d.ts
 
 # Foundry (contracts)
 contracts/out/
