@@ -34,3 +34,11 @@ SET status = 'SUBMITTED',
 WHERE id = @id
   AND status = 'CLAIMED'
   AND claimed_by = @owner::text;
+
+-- name: MarkRequestFailed :execrows
+-- A submitted request whose execution reverted on chain.
+UPDATE relay_requests
+SET status = 'FAILED',
+    last_error = @last_error
+WHERE id = @id
+  AND status = 'SUBMITTED';
