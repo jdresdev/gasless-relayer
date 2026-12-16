@@ -45,27 +45,29 @@ sequenceDiagram
     participant FE as Frontend
     participant API as Data API
     participant DB as Postgres
-    participant RL as Relayer (Go)
-    participant RPC as RPC (Broadcaster)
-    participant FW as ERC2771Forwarder
-    participant T as Target contract
-    participant IX as Ponder
+    participant RL as Relayer
+    participant CH as Chain (forwarder + target)
+    participant IX as Indexer
 
-    FE->>API: GET quote(from, to, data)
-    API-->>FE: forwarder nonce, deadline, gas estimate
-    U->>FE: sign ForwardRequest (EIP-712)
-    FE->>API: POST {request, signature}
-    API->>API: verify signature, deadline, nonce, policy (target, selector, gas, value=0), eth_call simulation, rate limit
-    API->>DB: reserve budget + INSERT request (QUEUED)
-    RL->>DB: claim with FOR UPDATE SKIP LOCKED (CLAIMED)
-    RL->>DB: reserve relayer nonce, persist signed tx + hash (SUBMITTED)
-    RL->>RPC: broadcast raw tx
-    RPC->>FW: execute(request)
-    FW->>T: call with signer appended to calldata
-    RL->>RPC: poll receipt (bump gas / mark FAILED), settle budget with real gas cost
-    IX->>IX: index ExecutedForwardRequest (reorg-safe)
-    FE->>API: GET request status (CONFIRMED derived from indexer data)
-    FE->>IX: GraphQL: request history for signer
+    FE->>API: Quote (from, to, data)
+    API-->>FE: Nonce, deadline, gas estimate
+    FE->>U: Sign the request (EIP-712)
+    U-->>FE: Signature
+    FE->>API: Send request and signature
+    API->>API: Validate: signature, policy, simulation, limits
+    API->>DB: Reserve budget, store as QUEUED
+    API-->>FE: Request id (QUEUED)
+    RL->>DB: Claim the request (CLAIMED)
+    RL->>DB: Store signed tx and nonce (SUBMITTED)
+    RL->>CH: Broadcast the tx (execute)
+    CH-->>RL: Receipt
+    RL->>DB: Settle budget (or mark FAILED / DROPPED)
+    CH-->>IX: Event ExecutedForwardRequest
+    IX->>DB: Store the event
+    FE->>API: Poll the status
+    API->>DB: Read the status and join the event
+    API-->>FE: SUBMITTED or CONFIRMED
+    FE->>IX: History per signer (GraphQL)
 ```
 
 Key differences from the original sketch:
