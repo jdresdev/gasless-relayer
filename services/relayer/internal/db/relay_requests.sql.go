@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const claimRequests = `-- name: ClaimRequests :many
@@ -70,6 +72,30 @@ func (q *Queries) ClaimRequests(ctx context.Context, arg ClaimRequestsParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const markRequestSubmitted = `-- name: MarkRequestSubmitted :execrows
+UPDATE relay_requests
+SET status = 'SUBMITTED',
+    claimed_by = NULL,
+    lease_until = NULL
+WHERE id = $1
+  AND status = 'CLAIMED'
+  AND claimed_by = $2::text
+`
+
+type MarkRequestSubmittedParams struct {
+	ID    pgtype.UUID
+	Owner string
+}
+
+// Moves a request this worker claimed to SUBMITTED. It touches nothing if the claim was lost.
+func (q *Queries) MarkRequestSubmitted(ctx context.Context, arg MarkRequestSubmittedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markRequestSubmitted, arg.ID, arg.Owner)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const releaseExpiredLeases = `-- name: ReleaseExpiredLeases :execrows
