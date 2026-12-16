@@ -207,3 +207,4 @@ Each table's migration PR finalizes its columns against this draft.
 - Policy format and loading (SQL migration vs seed file), budget window (daily? rolling?) and default values.
 - Required confirmation depth before showing `CONFIRMED` in the UI.
 - Shape of the API status endpoint (polling vs SSE).
+- Front-running of `execute`: it is permissionless, so anyone who sees a signed request can submit it first and consume the nonce, and the relayer's own transaction then reverts and still pays gas. To decide before mainnet: accept the risk on testnet and cap it with budgets, restrict `execute` to an allowlist of relayers (a custom forwarder, new audit and deployment), or broadcast through a private mempool (D4).
