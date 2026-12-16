@@ -74,6 +74,28 @@ func (q *Queries) ClaimRequests(ctx context.Context, arg ClaimRequestsParams) ([
 	return items, nil
 }
 
+const markRequestFailed = `-- name: MarkRequestFailed :execrows
+UPDATE relay_requests
+SET status = 'FAILED',
+    last_error = $1
+WHERE id = $2
+  AND status = 'SUBMITTED'
+`
+
+type MarkRequestFailedParams struct {
+	LastError pgtype.Text
+	ID        pgtype.UUID
+}
+
+// A submitted request whose execution reverted on chain.
+func (q *Queries) MarkRequestFailed(ctx context.Context, arg MarkRequestFailedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markRequestFailed, arg.LastError, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const markRequestSubmitted = `-- name: MarkRequestSubmitted :execrows
 UPDATE relay_requests
 SET status = 'SUBMITTED',

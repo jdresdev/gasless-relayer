@@ -11,6 +11,45 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const finishAttempt = `-- name: FinishAttempt :one
+UPDATE tx_attempts
+SET status = $1::text,
+    gas_used = $2,
+    effective_gas_price = $3,
+    block_number = $4
+WHERE id = $5
+  AND status = 'PENDING'
+RETURNING request_id, relayer_address, relayer_nonce
+`
+
+type FinishAttemptParams struct {
+	Status            string
+	GasUsed           pgtype.Int8
+	EffectiveGasPrice pgtype.Numeric
+	BlockNumber       pgtype.Int8
+	ID                int64
+}
+
+type FinishAttemptRow struct {
+	RequestID      pgtype.UUID
+	RelayerAddress string
+	RelayerNonce   int64
+}
+
+// Records the receipt of a mined attempt. Only a PENDING attempt can finish, so polling twice changes nothing.
+func (q *Queries) FinishAttempt(ctx context.Context, arg FinishAttemptParams) (FinishAttemptRow, error) {
+	row := q.db.QueryRow(ctx, finishAttempt,
+		arg.Status,
+		arg.GasUsed,
+		arg.EffectiveGasPrice,
+		arg.BlockNumber,
+		arg.ID,
+	)
+	var i FinishAttemptRow
+	err := row.Scan(&i.RequestID, &i.RelayerAddress, &i.RelayerNonce)
+	return i, err
+}
+
 const insertTxAttempt = `-- name: InsertTxAttempt :one
 INSERT INTO tx_attempts (
     request_id, relayer_address, relayer_nonce, tx_hash, raw_tx, max_fee_per_gas, max_priority_fee_per_gas
@@ -100,4 +139,28 @@ WHERE id = $1
 func (q *Queries) MarkAttemptSent(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, markAttemptSent, id)
 	return err
+}
+
+const replaceSiblingAttempts = `-- name: ReplaceSiblingAttempts :execrows
+UPDATE tx_attempts
+SET status = 'REPLACED'
+WHERE relayer_address = $1
+  AND relayer_nonce = $2
+  AND id <> $3
+  AND status = 'PENDING'
+`
+
+type ReplaceSiblingAttemptsParams struct {
+	RelayerAddress string
+	RelayerNonce   int64
+	ID             int64
+}
+
+// Once one attempt of a nonce is mined, the other attempts of that nonce (gas bumps) can never be.
+func (q *Queries) ReplaceSiblingAttempts(ctx context.Context, arg ReplaceSiblingAttemptsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, replaceSiblingAttempts, arg.RelayerAddress, arg.RelayerNonce, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
