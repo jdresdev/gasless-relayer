@@ -1,15 +1,14 @@
-import { pino } from "pino";
-
 import { buildApp } from "./app.js";
 import { ConfigError, loadConfig } from "./config.js";
+import { createLogger } from "./logger.js";
 
 /** Upper bound for draining in-flight requests before forcing the exit. */
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const logger = pino({ level: config.LOG_LEVEL });
-  const app = buildApp({ logger });
+  const logger = createLogger(config.LOG_LEVEL);
+  const app = buildApp({ logger, config });
 
   let shuttingDown = false;
   const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
