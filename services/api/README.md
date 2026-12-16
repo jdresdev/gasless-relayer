@@ -34,6 +34,13 @@ Environment variables, validated at startup; the process exits listing every inv
 
 Logs are JSON lines (pino). For readable output locally: `pnpm dev | pnpm dlx pino-pretty`.
 
+## HTTP behavior
+
+- Security headers (helmet), CORS allowlist, a global per-IP rate limit (`/health` is exempt) and a body size limit.
+- Every response carries `x-request-id`. A client-supplied id is kept only if it is 1 to 64 characters of `[A-Za-z0-9_.-]`.
+- Errors share one shape: `{ "error": { "code", "message", "requestId", "details"? } }`. Server errors are logged in full and answered with a generic message.
+- `Authorization` and `Cookie` headers are redacted from logs.
+
 ## Endpoints
 
 - `GET /health`: liveness probe, returns `200 {"status":"ok"}`.
