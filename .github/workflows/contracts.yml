@@ -2,14 +2,7 @@ name: contracts
 
 on:
   push:
-    branches: [main]
-    paths:
-      - "contracts/**"
-      - ".github/workflows/contracts.yml"
   pull_request:
-    paths:
-      - "contracts/**"
-      - ".github/workflows/contracts.yml"
 
 permissions:
   contents: read
@@ -20,7 +13,7 @@ concurrency:
 
 jobs:
   check:
-    name: fmt, build and test
+    name: contracts
     runs-on: ubuntu-latest
     defaults:
       run:
