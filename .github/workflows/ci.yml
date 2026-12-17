@@ -1,0 +1,231 @@
+name: ci
+
+# Each component has a lint job and a test job that waits for it. The final "ci" job waits for every test job
+# and is the only check the main ruleset requires, so adding a component only means adding its jobs here and
+# listing its test job under "needs" of "ci".
+#
+# Branches get CI through their pull request; open it as a draft to start early.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ---- relayer (Go) ----
+  relayer-lint:
+    name: relayer-lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/relayer
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/relayer/go.mod
+          cache-dependency-path: services/relayer/go.sum
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16
+          working-directory: services/relayer
+
+  relayer-test:
+    name: relayer-test
+    needs: relayer-lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/relayer
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/relayer/go.mod
+          cache-dependency-path: services/relayer/go.sum
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test -race ./...
+
+  # ---- api (Node) ----
+  api-lint:
+    name: api-lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v7
+
+      # Version comes from "packageManager" in the root package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter @gasless/api
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+  api-test:
+    name: api-test
+    needs: api-lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter @gasless/api
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+  # ---- indexer (Node) ----
+  indexer-lint:
+    name: indexer-lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/indexer
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter @gasless/indexer
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+  indexer-test:
+    name: indexer-test
+    needs: indexer-lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/indexer
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter @gasless/indexer
+
+      - name: Test
+        run: pnpm test
+
+  # ---- contracts (Solidity) ----
+  contracts-lint:
+    name: contracts-lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.8.6
+
+      - name: Check formatting
+        run: forge fmt --check
+
+  contracts-test:
+    name: contracts-test
+    needs: contracts-lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.8.6
+
+      - name: Build
+        run: forge build
+
+      - name: Test
+        run: forge test -vvv
+
+      - name: Check ABIs are up to date
+        run: |
+          bash script/export-abi.sh
+          git diff --exit-code -- abi
+
+  # ---- gate ----
+  ci:
+    name: ci
+    # Runs even when a job failed or was skipped, so the check always reports and never stays pending.
+    if: ${{ always() }}
+    needs: [relayer-test, api-test, indexer-test, contracts-test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every test job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
