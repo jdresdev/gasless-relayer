@@ -1,0 +1,5 @@
+# Only the Go module is needed to build the image.
+README.md
+.golangci.yml
+sqlc.yaml
+**/*_test.go
