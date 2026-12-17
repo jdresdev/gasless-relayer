@@ -21,6 +21,10 @@ Run from `services/api/`:
 | `pnpm format`    | Format with Prettier              |
 | `pnpm typecheck` | Type-check without emitting       |
 
+Tests that use the database start their own Postgres with testcontainers and apply `db/migrations` with dbmate (see `test/support/database.ts`), so they need Docker. If the Docker socket does not allow the testcontainers reaper, as with Rancher Desktop, set `TESTCONTAINERS_RYUK_DISABLED=true`.
+
+After a migration, regenerate the table types against a migrated database with `DATABASE_URL=<url> pnpm db:types`.
+
 ## Configuration
 
 Environment variables, validated at startup; the process exits listing every invalid value.

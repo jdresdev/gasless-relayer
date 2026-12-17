@@ -15,7 +15,8 @@
     "test": "vitest run",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "db:types": "kysely-codegen --dialect postgres --exclude-pattern schema_migrations --out-file src/db/types.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
@@ -23,15 +24,21 @@
     "@fastify/rate-limit": "^11.3.0",
     "fastify": "^5.12.8",
     "fastify-type-provider-zod": "^7.0.0",
+    "kysely": "^0.29.9",
+    "pg": "^8.23.1",
     "pino": "^10.4.0",
     "viem": "^2.58.13",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@testcontainers/postgresql": "^12.2.3",
     "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "dbmate": "^2.39.0",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.2.0",
+    "kysely-codegen": "^0.20.0",
     "prettier": "^3.10.2",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",

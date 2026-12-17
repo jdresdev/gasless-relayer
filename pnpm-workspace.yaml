@@ -9,3 +9,7 @@ packages:
 allowBuilds:
   # Installs the platform-specific binary used by tsx.
   esbuild: true
+  # Optional native modules pulled in by testcontainers; the JavaScript fallbacks are enough.
+  cpu-features: false
+  protobufjs: false
+  ssh2: false
