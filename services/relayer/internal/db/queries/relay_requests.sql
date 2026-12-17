@@ -1,12 +1,22 @@
 -- name: ClaimRequests :many
 -- Claims the oldest QUEUED rows. FOR UPDATE SKIP LOCKED makes concurrent claimers pick disjoint rows.
+-- A request is skipped while the same signer has an earlier forwarder nonce still QUEUED or CLAIMED, so one
+-- signer's requests are submitted in nonce order (invariant 6). At most one request per signer is claimed at a
+-- time; a SUBMITTED one does not block, because a single relayer account mines in relayer-nonce order.
 WITH picked AS (
-    SELECT id
-    FROM relay_requests
-    WHERE status = 'QUEUED'
-    ORDER BY created_at, id
+    SELECT r.id
+    FROM relay_requests AS r
+    WHERE r.status = 'QUEUED'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM relay_requests AS earlier
+          WHERE earlier.signer = r.signer
+            AND earlier.forwarder_nonce < r.forwarder_nonce
+            AND earlier.status IN ('QUEUED', 'CLAIMED')
+      )
+    ORDER BY r.created_at, r.id
     LIMIT sqlc.arg(batch_size)
-    FOR UPDATE SKIP LOCKED
+    FOR UPDATE OF r SKIP LOCKED
 )
 UPDATE relay_requests AS r
 SET status = 'CLAIMED',

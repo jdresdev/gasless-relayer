@@ -221,3 +221,74 @@ func TestReleaseExpired_ReturnsOnlyExpiredLeases(t *testing.T) {
 		t.Errorf("released row was not claimable again: got %d rows", len(again))
 	}
 }
+
+// enqueueFor inserts one request of signer with the given forwarder nonce and status.
+func enqueueFor(t *testing.T, signer string, nonce int, status string, age time.Duration) {
+	t.Helper()
+	claim := "NULL, NULL"
+	if status == "CLAIMED" {
+		claim = "'other-worker', now() + interval '1 minute'"
+	}
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO relay_requests
+			(signer, forwarder_nonce, target, gas, deadline, data, signature, policy_id, reserved_wei, status,
+			 claimed_by, lease_until, created_at)
+		VALUES
+			($1, $2, '0x1111111111111111111111111111111111111111', 100000, 4102444800, '\x',
+			 decode(repeat('00', 65), 'hex'), 1, 1, $3, `+claim+`, now() - make_interval(secs => $4::double precision))`,
+		signer, nonce, status, age.Seconds())
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func claimedNonces(t *testing.T, signer string) []int {
+	t.Helper()
+	rows, err := queue.New(pool).Claim(context.Background(), "worker-a", 10, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nonces []int
+	for _, r := range rows {
+		if r.Signer == signer {
+			n, _ := r.ForwarderNonce.Int64Value()
+			nonces = append(nonces, int(n.Int64))
+		}
+	}
+	return nonces
+}
+
+const signerA = "0x00000000000000000000000000000000000000a1"
+
+func TestClaim_OneRequestPerSignerInNonceOrder(t *testing.T) {
+	reset(t)
+	// The higher nonce is older, yet the lower one must go first.
+	enqueueFor(t, signerA, 6, "QUEUED", 20*time.Second)
+	enqueueFor(t, signerA, 5, "QUEUED", 10*time.Second)
+
+	got := claimedNonces(t, signerA)
+
+	if len(got) != 1 || got[0] != 5 {
+		t.Fatalf("claimed nonces = %v, want [5]", got)
+	}
+}
+
+func TestClaim_WaitsForAnEarlierClaimedRequestOfTheSameSigner(t *testing.T) {
+	reset(t)
+	enqueueFor(t, signerA, 5, "CLAIMED", 20*time.Second)
+	enqueueFor(t, signerA, 6, "QUEUED", 10*time.Second)
+
+	if got := claimedNonces(t, signerA); len(got) != 0 {
+		t.Fatalf("claimed nonces = %v, want none", got)
+	}
+}
+
+func TestClaim_DoesNotWaitForASubmittedRequest(t *testing.T) {
+	reset(t)
+	enqueueFor(t, signerA, 5, "SUBMITTED", 20*time.Second)
+	enqueueFor(t, signerA, 6, "QUEUED", 10*time.Second)
+
+	if got := claimedNonces(t, signerA); len(got) != 1 || got[0] != 6 {
+		t.Fatalf("claimed nonces = %v, want [6]", got)
+	}
+}
