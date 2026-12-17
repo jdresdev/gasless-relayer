@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/amacneil/dbmate/v2/pkg/dbmate"
 	_ "github.com/amacneil/dbmate/v2/pkg/driver/postgres" // registers the postgres driver
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -45,6 +47,10 @@ func Start(ctx context.Context) (pool *pgxpool.Pool, stop func(), err error) {
 		return nil, nil, fmt.Errorf("connection string: %w", err)
 	}
 
+	if err := waitReady(ctx, dsn); err != nil {
+		terminate()
+		return nil, nil, err
+	}
 	if err := migrate(dsn, dir); err != nil {
 		terminate()
 		return nil, nil, err
@@ -59,6 +65,28 @@ func Start(ctx context.Context) (pool *pgxpool.Pool, stop func(), err error) {
 		pool.Close()
 		terminate()
 	}, nil
+}
+
+// waitReady blocks until the database answers a query. The container reports its port as open while Postgres
+// is still starting up, and migrating then fails with "the database system is starting up" (57P03).
+func waitReady(ctx context.Context, dsn string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for {
+		conn, err := pgx.Connect(ctx, dsn)
+		if err == nil {
+			_, err = conn.Exec(ctx, "SELECT 1")
+			_ = conn.Close(ctx)
+			if err == nil {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for database: %w (last error: %w)", ctx.Err(), err)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 func migrate(dsn, dir string) error {
