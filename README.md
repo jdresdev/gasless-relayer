@@ -83,14 +83,33 @@ go test -race ./...
 go vet ./... && golangci-lint run
 ```
 
+## Local stack
+
+[`compose.yaml`](compose.yaml) runs everything on one machine: Postgres, a local chain (anvil, chain id 31337), the relayer and the API. Two one-shot containers run first: `migrate` applies `db/migrations`, and `deploy` puts the forwarder and the example target on anvil, then both exit.
+
+```sh
+docker compose up -d --build
+docker compose ps             # anvil, api and postgres show "(healthy)"; migrate and deploy show "Exited (0)"
+docker compose logs -f relayer
+curl http://127.0.0.1:3000/health
+```
+
+The chain is not persisted, so run `docker compose down` before the next `up` to start from a fresh chain; otherwise `deploy` finds the contracts already there and skips.
+
+Everything uses the well-known anvil test accounts, which are public: the first deploys, the second is the relayer. The forwarder lands on `0x5FbDB2315678afecb367f032d93F642f64180aa3` and the example registry on `0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512`, because a fresh anvil always gives the same addresses. `deploy` fails if they ever differ. Never reuse these keys on a real network.
+
+If the default ports are taken (a native Postgres on 5432 is common on Windows), set `POSTGRES_PORT`, `ANVIL_PORT` or `API_PORT` in `.env`. The containers talk to each other by service name, so those only change what the host sees.
+
+The indexer is behind a profile (`docker compose --profile indexer up`) because Ponder refuses to start until the event handlers exist. Remove the profile in `compose.yaml` when they land.
+
 ## Local Postgres
 
-Postgres 16 runs in Docker through [`compose.yaml`](compose.yaml). Settings are read from `.env`; the defaults match [`.env.example`](.env.example).
+Only the database, for running tests or a service by hand. Settings are read from `.env`; the defaults match [`.env.example`](.env.example).
 
 ```sh
 cp .env.example .env
-docker compose up -d --wait   # returns once the healthcheck passes
-docker compose ps             # STATUS shows "(healthy)"
+docker compose up -d --wait postgres   # returns once the healthcheck passes
+docker compose ps                      # STATUS shows "(healthy)"
 ```
 
 Connect with the documented URL (`DATABASE_URL` in `.env`):
