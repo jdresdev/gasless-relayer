@@ -1,0 +1,16 @@
+# Build context is the repository root: send only what the Node images need.
+**/node_modules
+**/dist
+**/coverage
+**/.ponder
+.git
+.github
+.kiro
+.env
+.env.*
+!.env.example
+contracts
+docs
+db
+services/relayer
+frontend
