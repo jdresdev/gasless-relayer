@@ -194,15 +194,15 @@ func parsePositiveInt(raw, def string, allowDefault bool) (*big.Int, error) {
 	return n, nil
 }
 
-// parseUint parses a base-10 unsigned integer within [min, max]; an empty value yields def.
-func parseUint(raw string, def, min, max uint64) (uint64, error) {
+// parseUint parses a base-10 unsigned integer within [lo, hi]; an empty value yields def.
+func parseUint(raw string, def, lo, hi uint64) (uint64, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return def, nil
 	}
 	n, err := strconv.ParseUint(raw, 10, 64)
-	if err != nil || n < min || n > max {
-		return 0, fmt.Errorf("must be an integer between %d and %d", min, max)
+	if err != nil || n < lo || n > hi {
+		return 0, fmt.Errorf("must be an integer between %d and %d", lo, hi)
 	}
 	return n, nil
 }
