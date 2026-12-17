@@ -61,7 +61,7 @@ sequenceDiagram
     RL->>DB: Store signed tx and nonce (SUBMITTED)
     RL->>CH: Broadcast the tx (execute)
     CH-->>RL: Receipt
-    RL->>DB: Settle budget (or mark FAILED / DROPPED)
+    RL->>DB: Record the attempt as SUCCEEDED or REVERTED (request FAILED on revert)
     CH-->>IX: Event ExecutedForwardRequest
     IX->>DB: Store the event
     FE->>API: Poll the status
@@ -108,7 +108,7 @@ stateDiagram-v2
 - **Decision:** the relayer pays all gas, but only for requests that match a **sponsorship policy**, stored in Postgres (single operator, seeded by migration/config; no API keys or tenants in the MVP):
   - allowlist of **target contracts** and, per target, of **function selectors**;
   - **max gas** per request;
-  - **budgets** in wei per signer and per target over a time window, plus a global cap. The estimated cost is reserved at enqueue and settled with the real cost (`gasUsed × effectiveGasPrice`) from the receipt.
+  - **budgets** in wei per signer and per target over a time window, plus a global cap. The estimated cost is reserved at enqueue and settled with the real cost (`gasUsed × effectiveGasPrice`) from the receipt. Settlement is deferred in the MVP (section 8).
   - `value` must be `0`: the relayer never funds ETH transfers.
 - **Why:** an agnostic relayer that pays for any call is an open faucet. Policies replace the protection a fixed business domain would have given.
 - **Rejected:** multi-tenant with API keys (auth, onboarding and per-tenant admin are out of MVP scope); user-paid fees in tokens (needs gas/token pricing and couples the core to a payment model).
@@ -203,10 +203,18 @@ Each table's migration PR finalizes its columns against this draft.
 | Relayer account out of ETH | Stop claiming, alert; budgets limit exposure |
 | Spam of cheap valid requests | Rate limit + per-signer budget |
 
-## 8. Open questions
+## 8. MVP scope
+
+The MVP is the minimum that runs on Sepolia. The following is deferred; the data model leaves room for each item.
+
+- **Budget settlement:** the API reserves the estimated cost at enqueue and the reservation is never converted to `spent_wei`. Reservations over-count, which is the conservative direction, and they reset with the budget window. Settling with `gasUsed × effectiveGasPrice` comes later.
+- **Gas bumping and drop detection:** the relayer sends with a fee margin under a configurable fee ceiling. A stuck transaction is resolved by hand. The rules in D4 describe the later implementation.
+- **Multiple relayer accounts:** the pool design stays, but only one account runs.
+
+## 9. Open questions
 
 - Data model: where the global budget cap lives, and receipt fields on `tx_attempts` vs a separate table (draft in §5).
-- Policy format and loading (SQL migration vs seed file), budget window (daily? rolling?) and default values.
+- Policy format and loading (SQL migration vs seed file), and default values. The budget window is fixed and aligned to the epoch: `window_start = floor(created_at / budget_window_seconds) * budget_window_seconds`. A signer can spend up to twice its budget around a window boundary.
 - Required confirmation depth before showing `CONFIRMED` in the UI.
 - Shape of the API status endpoint (polling vs SSE).
 - Front-running of `execute`: it is permissionless, so anyone who sees a signed request can submit it first and consume the nonce, and the relayer's own transaction then reverts and still pays gas. To decide before mainnet: accept the risk on testnet and cap it with budgets, restrict `execute` to an allowlist of relayers (a custom forwarder, new audit and deployment), or broadcast through a private mempool (D4). Common practice is not to restrict `execute` on-chain: the signature already protects the user, a permissionless forwarder keeps liveness (anyone can relay if our relayer is down), and control sits off-chain in the API (auth, policies, budgets). Fronting costs the attacker more gas than it costs us, so it is griefing, not theft. A private mempool or an L2 sequencer is the usual mitigation; an on-chain relayer allowlist is the exception.
