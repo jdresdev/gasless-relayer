@@ -13,6 +13,7 @@ import {
 import { loadConfig, type Config } from "./config.js";
 import { errorHandler, notFoundHandler } from "./errors.js";
 import { healthRoutes } from "./routes/health.js";
+import { quoteRoutes, type QuoteRouteOptions } from "./routes/quote.js";
 
 /** Settings that shape how the HTTP server behaves. */
 export type AppConfig = Pick<
@@ -29,6 +30,8 @@ export interface AppOptions {
   logger?: FastifyBaseLogger;
   /** Server settings; the defaults of `loadConfig` apply when omitted. */
   config?: AppConfig;
+  /** Chain access for `GET /quote`; the route is not registered when omitted. */
+  quote?: QuoteRouteOptions;
 }
 
 /** Caller-supplied request ids are kept only when they are short and plain. */
@@ -82,6 +85,9 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   });
 
   app.register(healthRoutes);
+  if (options.quote) {
+    app.register(quoteRoutes, options.quote);
+  }
 
   return app;
 }

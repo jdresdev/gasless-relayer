@@ -1,14 +1,44 @@
+import { createPublicClient, http } from "viem";
+
 import { buildApp } from "./app.js";
+import { loadChainConfig } from "./chain-config.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
+import { createQuoteSource } from "./quote-source.js";
 
 /** Upper bound for draining in-flight requests before forcing the exit. */
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
+/** How long a call to the chain node may take before the request fails. */
+const RPC_TIMEOUT_MS = 10_000;
+
 async function main(): Promise<void> {
   const config = loadConfig();
   const logger = createLogger(config.LOG_LEVEL);
-  const app = buildApp({ logger, config });
+
+  const chain = loadChainConfig();
+  const client = createPublicClient({
+    transport: http(chain.RPC_URL, { timeout: RPC_TIMEOUT_MS }),
+  });
+  // A node on another chain would hand out nonces and estimates for the wrong network.
+  const nodeChainId = await client.getChainId();
+  if (nodeChainId !== chain.CHAIN_ID) {
+    throw new Error(
+      `the node is on chain ${String(nodeChainId)} but CHAIN_ID is ${String(chain.CHAIN_ID)}`,
+    );
+  }
+
+  const app = buildApp({
+    logger,
+    config,
+    quote: {
+      source: createQuoteSource(client, chain.FORWARDER_ADDRESS),
+      chainId: chain.CHAIN_ID,
+      forwarder: chain.FORWARDER_ADDRESS,
+      deadlineSeconds: chain.QUOTE_DEADLINE_SECONDS,
+      gasBufferPercent: chain.QUOTE_GAS_BUFFER_PERCENT,
+    },
+  });
 
   let shuttingDown = false;
   const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
