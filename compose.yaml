@@ -121,6 +121,9 @@ services:
       PORT: "3000"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001}
+      RPC_URL: ${RPC_URL:-http://anvil:8545}
+      CHAIN_ID: ${CHAIN_ID:-31337}
+      FORWARDER_ADDRESS: ${FORWARDER_ADDRESS:-0x5FbDB2315678afecb367f032d93F642f64180aa3}
     ports:
       - "127.0.0.1:${API_PORT:-3000}:3000"
     healthcheck:
@@ -131,6 +134,8 @@ services:
       start_period: 5s
     depends_on:
       migrate:
+        condition: service_completed_successfully
+      deploy:
         condition: service_completed_successfully
 
   # Ponder refuses to start without indexing functions, and the scaffold has none until the event handlers land.
