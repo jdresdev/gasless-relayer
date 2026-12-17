@@ -2,20 +2,7 @@ name: api
 
 on:
   push:
-    branches: [main]
-    paths:
-      - "services/api/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - ".github/workflows/api.yml"
   pull_request:
-    paths:
-      - "services/api/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - ".github/workflows/api.yml"
 
 permissions:
   contents: read
@@ -26,6 +13,7 @@ concurrency:
 
 jobs:
   check:
+    name: api
     runs-on: ubuntu-latest
     defaults:
       run:

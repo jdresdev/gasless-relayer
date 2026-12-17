@@ -2,14 +2,7 @@ name: relayer
 
 on:
   push:
-    branches: [main]
-    paths:
-      - services/relayer/**
-      - .github/workflows/relayer.yml
   pull_request:
-    paths:
-      - services/relayer/**
-      - .github/workflows/relayer.yml
 
 permissions:
   contents: read
@@ -20,6 +13,7 @@ defaults:
 
 jobs:
   check:
+    name: relayer
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
