@@ -157,6 +157,24 @@ stateDiagram-v2
   - GORM / ent in Go: hide the SQL exactly where locking and transaction semantics matter.
   - Reusing the compose Postgres for tests: shared state between suites and a manual setup step before `go test` / `pnpm test`.
 
+### D6 - Meta-transaction standard
+
+- **Decision:** ERC-2771 with OpenZeppelin's `ERC2771Forwarder`.
+- **Status of the standard, stated plainly:** ERC-2771 is the older approach to gasless transactions. Sponsored-gas products today are mostly built on ERC-4337 (smart accounts, bundlers and paymasters; for example the paymasters of [Coinbase](https://docs.cdp.coinbase.com/paymaster/introduction/welcome) and [Biconomy](https://docs.biconomy.io/faq/gasless-transactions-evm)), and since the Pectra fork (7 May 2025) [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) lets an EOA delegate to contract code, compatible with 4337 infrastructure. ERC-2771 is not formally deprecated and OpenZeppelin still documents it ([guide](https://docs.openzeppelin.com/contracts/5.x/learn/sending-gasless-transactions)), but it is not what a new general-purpose product would pick today. This project uses it knowingly: it is a portfolio project whose value is the relayer infrastructure, not the standard.
+- **Why:** it has the fewest moving parts that still exercise the whole relayer path (signature, queue, nonces, policies, budgets, receipts). One audited contract, no EntryPoint, bundler or paymaster to run, and it works with any EOA without migrating the user's wallet.
+- **Limits:**
+  - **Targets must opt in.** A target has to inherit `ERC2771Context`, read `_msgSender()` and trust our forwarder. The relayer cannot sponsor contracts that were not written for it, such as USDC or Uniswap, except through patterns like `permit` (see D5).
+  - **Known vulnerability class.** Combining `ERC2771Context` with a `multicall` that delegatecalls itself lets anyone spoof the sender ([OpenZeppelin disclosure, December 2023](https://www.openzeppelin.com/news/arbitrary-address-spoofing-vulnerability-erc2771context-multicall-public-disclosure)). Our example targets do not expose a multicall, and any new target must not.
+  - **High-impact trust.** A forwarder can speak as any signer to the targets that trust it, so a bug there affects every user. The forwarder is OpenZeppelin's audited implementation with no custom logic (invariant 7 covers the targets).
+  - **Sequential nonces.** Forwarder nonces are sequential per signer, so one signer's requests are processed in order (invariant 6) and one failed request holds back the next.
+  - **Permissionless `execute`.** Anyone can submit a signed request first; see the open question on front-running.
+- **What migrating to ERC-4337 or EIP-7702 would change.**
+  - Kept: the queue with `SKIP LOCKED`, relayer accounts and nonces, persist-before-send, tx attempts and the receipt tracker, sponsorship policies and budgets, the requests repository, the indexer approach, compose and CI.
+  - Replaced: the forwarder contract (an EntryPoint and an account implementation), the request format and what the user signs (a `UserOperation`, or a 7702 authorization), `GET /quote` and the EIP-712 verification in the API, the simulation before enqueue, and the submitter's target (`EntryPoint.handleOps`, which turns the relayer into a bundler).
+- **Rejected:**
+  - **ERC-4337 now:** it needs an EntryPoint, a bundler and a paymaster, which is more than the MVP needs, and a production bundler is a product on its own.
+  - **EIP-7702 now:** wallet support and guidance are still moving, and an authorization hands the whole account to the delegate, so safe use needs its own design work. It is the most interesting follow-up.
+
 ### Data model (draft)
 
 Column conventions:
