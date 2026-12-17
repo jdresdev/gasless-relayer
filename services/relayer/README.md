@@ -28,6 +28,14 @@ Read from the environment at startup; invalid values abort with every error list
 | `DATABASE_URL` | yes | — | Postgres connection string (`postgres://` or `postgresql://`) |
 | `RELAYER_PRIVATE_KEY` | yes | | Hex secp256k1 key (32 bytes, optional `0x` prefix) of the account that signs and pays for transactions. Never logged or printed. Use a dedicated key funded only for the relayer |
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn` or `error` |
+| `RPC_URL` | yes | | JSON-RPC endpoint (`http`, `https`, `ws` or `wss`) used to read the chain and broadcast |
+| `CHAIN_ID` | yes | | Chain the relayer must be connected to |
+| `FORWARDER_ADDRESS` | yes | | Deployed forwarder the relayer calls (`0x`-prefixed address) |
+| `MAX_FEE_PER_GAS_WEI` | yes | | Ceiling for the max fee per gas, in wei. A transaction that would need more is not sent |
+| `MIN_TIP_WEI` | no | `1000000000` | Lowest max priority fee per gas, in wei |
+| `GAS_BUFFER_PERCENT` | no | `20` | Percentage added on top of the estimated gas (0 to 100) |
+| `CONFIRMATIONS` | no | `1` | Blocks, counting the one that includes the transaction, before an attempt counts as mined |
+| `POLL_INTERVAL` | no | `2s` | Time between two passes of the worker loop |
 
 Logs are JSON lines on stderr (`log/slog`).
 
@@ -41,7 +49,7 @@ go test -race ./...
 go test -race -run <TestName> ./...   # single test
 go vet ./...
 golangci-lint run                     # config in .golangci.yml (v2)
-DATABASE_URL=postgres://gasless:gasless@127.0.0.1:5432/gasless RELAYER_PRIVATE_KEY=<hex key> go run ./cmd/relayer
+DATABASE_URL=postgres://gasless:gasless@127.0.0.1:5432/gasless RELAYER_PRIVATE_KEY=<hex key> RPC_URL=<node url> CHAIN_ID=<id> FORWARDER_ADDRESS=<0x...> MAX_FEE_PER_GAS_WEI=<wei> go run ./cmd/relayer
 sqlc generate                         # after changing db/migrations/ or internal/db/queries/
 go run github.com/ethereum/go-ethereum/cmd/abigen@v1.17.11 --v2 --abi ../../contracts/abi/GaslessForwarder.json \
   --pkg forwarder --type GaslessForwarder --out internal/evm/forwarder/forwarder.go   # after the ABI changes
