@@ -1,5 +1,15 @@
-# Local development services. Settings come from .env (see .env.example).
+# Local stack: Postgres, a local chain (anvil) with the contracts deployed, and the relayer, API and indexer.
+# Settings come from .env (see .env.example); every value has a local-only default, so `docker compose up`
+# works without one.
+#
+#   docker compose up --build        everything
+#   docker compose up postgres       only the database, for running tests or services by hand
+#
+# The chain is not persisted: after `docker compose down` the next `up` starts a fresh chain and deploys again.
 name: gasless
+
+x-foundry: &foundry
+  image: ghcr.io/foundry-rs/foundry:v1.8.6
 
 services:
   postgres:
@@ -21,5 +31,139 @@ services:
       retries: 10
       start_period: 10s
 
+  anvil:
+    <<: *foundry
+    entrypoint: ["anvil"]
+    command: ["--host", "0.0.0.0", "--chain-id", "31337", "--block-time", "1"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ANVIL_PORT:-8545}:8545"
+    healthcheck:
+      test: ["CMD", "cast", "block-number", "--rpc-url", "http://127.0.0.1:8545"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Applies db/migrations once Postgres is up, then exits.
+  migrate:
+    image: ghcr.io/amacneil/dbmate:2
+    command: ["--migrations-dir", "/db/migrations", "--no-dump-schema", "up"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-gasless}:${POSTGRES_PASSWORD:-gasless}@postgres:5432/${POSTGRES_DB:-gasless}?sslmode=disable
+    volumes:
+      - ./db/migrations:/db/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # Deploys the forwarder and the example target to anvil, then exits. A fresh anvil with the default first
+  # account always gives the same addresses, so the check below fails loudly if they ever move.
+  deploy:
+    <<: *foundry
+    # Root so it can write the compiler cache volume, which Docker creates owned by root.
+    user: "0:0"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        rpc=http://anvil:8545
+        if [ "$$(cast code "$$FORWARDER_ADDRESS" --rpc-url "$$rpc")" != "0x" ]; then
+          echo "forwarder already deployed at $$FORWARDER_ADDRESS"
+          exit 0
+        fi
+        cp -r /src /tmp/contracts
+        cd /tmp/contracts
+        forge script script/Deploy.s.sol --rpc-url "$$rpc" --private-key "$$DEPLOYER_PRIVATE_KEY" --broadcast
+        if [ "$$(cast code "$$FORWARDER_ADDRESS" --rpc-url "$$rpc")" = "0x" ]; then
+          echo "no forwarder at $$FORWARDER_ADDRESS after deploying: the deployer address or nonce changed" >&2
+          exit 1
+        fi
+        echo "forwarder deployed at $$FORWARDER_ADDRESS"
+    environment:
+      FORWARDER_ADDRESS: ${FORWARDER_ADDRESS:-0x5FbDB2315678afecb367f032d93F642f64180aa3}
+      # First account of anvil's well-known test mnemonic. Public: never use it outside a local chain.
+      DEPLOYER_PRIVATE_KEY: ${DEPLOYER_PRIVATE_KEY:-0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}
+    volumes:
+      - ./contracts:/src:ro
+      - solc:/root/.svm
+    depends_on:
+      anvil:
+        condition: service_healthy
+    restart: "no"
+
+  relayer:
+    build:
+      context: services/relayer
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-gasless}:${POSTGRES_PASSWORD:-gasless}@postgres:5432/${POSTGRES_DB:-gasless}?sslmode=disable
+      # Second account of anvil's well-known test mnemonic. Public: never use it outside a local chain.
+      RELAYER_PRIVATE_KEY: ${RELAYER_PRIVATE_KEY:-0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d}
+      RPC_URL: ${RPC_URL:-http://anvil:8545}
+      CHAIN_ID: ${CHAIN_ID:-31337}
+      FORWARDER_ADDRESS: ${FORWARDER_ADDRESS:-0x5FbDB2315678afecb367f032d93F642f64180aa3}
+      MAX_FEE_PER_GAS_WEI: ${MAX_FEE_PER_GAS_WEI:-100000000000}
+      POLL_INTERVAL: ${POLL_INTERVAL:-1s}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      deploy:
+        condition: service_completed_successfully
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001}
+    ports:
+      - "127.0.0.1:${API_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Ponder refuses to start without indexing functions, and the scaffold has none until the event handlers land.
+  # Start it with docker compose --profile indexer up, and drop the profile once they exist.
+  indexer:
+    profiles: ["indexer"]
+    build:
+      context: .
+      dockerfile: services/indexer/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-gasless}:${POSTGRES_PASSWORD:-gasless}@postgres:5432/${POSTGRES_DB:-gasless}
+      # Ponder owns this schema; "public" holds the API and relayer tables.
+      DATABASE_SCHEMA: ${INDEXER_SCHEMA:-indexer}
+      RPC_URL: ${RPC_URL:-http://anvil:8545}
+      CHAIN_ID: ${CHAIN_ID:-31337}
+      FORWARDER_ADDRESS: ${FORWARDER_ADDRESS:-0x5FbDB2315678afecb367f032d93F642f64180aa3}
+      FORWARDER_START_BLOCK: ${FORWARDER_START_BLOCK:-0}
+    ports:
+      - "127.0.0.1:${INDEXER_PORT:-42069}:42069"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:42069/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      deploy:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
+  # Compiler downloads, so `deploy` does not fetch solc on every run.
+  solc:
