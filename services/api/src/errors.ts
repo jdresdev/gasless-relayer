@@ -14,6 +14,24 @@ export interface ErrorBody {
   };
 }
 
+/**
+ * An error a route raises on purpose, with the status and the machine-readable
+ * code the caller sees. Its message is shown as is, so it must never carry
+ * internals; put those in `cause`, which is logged for 5xx responses.
+ */
+export class ApiError extends Error {
+  override readonly name = "ApiError";
+
+  constructor(
+    readonly statusCode: number,
+    readonly code: string,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
 const CODES: Record<number, string> = {
   400: "BAD_REQUEST",
   401: "UNAUTHORIZED",
@@ -45,6 +63,16 @@ export function errorHandler(
   request: FastifyRequest,
   reply: FastifyReply,
 ): FastifyReply {
+  if (error instanceof ApiError) {
+    if (error.statusCode >= 500) {
+      request.log.error({ err: error }, "request failed");
+    }
+    return send(reply, error.statusCode, {
+      code: error.code,
+      message: error.message,
+    });
+  }
+
   if (hasZodFastifySchemaValidationErrors(error)) {
     return send(reply, 400, {
       code: "VALIDATION_ERROR",
