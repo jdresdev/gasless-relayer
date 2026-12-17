@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -15,7 +16,14 @@ const (
 )
 
 func validEnv() map[string]string {
-	return map[string]string{"DATABASE_URL": validDatabaseURL, "RELAYER_PRIVATE_KEY": validPrivateKey}
+	return map[string]string{
+		"DATABASE_URL":        validDatabaseURL,
+		"RELAYER_PRIVATE_KEY": validPrivateKey,
+		"RPC_URL":             "https://sepolia.example.org/key",
+		"CHAIN_ID":            "11155111",
+		"FORWARDER_ADDRESS":   "0x1111111111111111111111111111111111111111",
+		"MAX_FEE_PER_GAS_WEI": "50000000000",
+	}
 }
 
 func envFrom(vars map[string]string) func(string) string {
@@ -167,5 +175,84 @@ func TestPrivateKeyIsRedacted(t *testing.T) {
 		if strings.Contains(out, validPrivateKey) {
 			t.Errorf("%s output leaks the private key: %s", name, out)
 		}
+	}
+}
+
+func TestLoadChainSettings(t *testing.T) {
+	cfg, err := Load(envFrom(validEnv()))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.RPCURL != "https://sepolia.example.org/key" {
+		t.Errorf("RPCURL = %q", cfg.RPCURL)
+	}
+	if cfg.ChainID.String() != "11155111" {
+		t.Errorf("ChainID = %v, want 11155111", cfg.ChainID)
+	}
+	if got := cfg.ForwarderAddress.Hex(); !strings.EqualFold(got, "0x1111111111111111111111111111111111111111") {
+		t.Errorf("ForwarderAddress = %s", got)
+	}
+	if cfg.MaxFeePerGas.String() != "50000000000" {
+		t.Errorf("MaxFeePerGas = %v, want 50000000000", cfg.MaxFeePerGas)
+	}
+	if cfg.MinTip.String() != "1000000000" {
+		t.Errorf("MinTip = %v, want the 1 gwei default", cfg.MinTip)
+	}
+	if cfg.GasBufferPercent != 20 || cfg.Confirmations != 1 || cfg.PollInterval != 2*time.Second {
+		t.Errorf("defaults = %d, %d, %v; want 20, 1, 2s", cfg.GasBufferPercent, cfg.Confirmations, cfg.PollInterval)
+	}
+}
+
+func TestLoadOverridesOptionalSettings(t *testing.T) {
+	env := validEnv()
+	env["MIN_TIP_WEI"] = "5"
+	env["GAS_BUFFER_PERCENT"] = "0"
+	env["CONFIRMATIONS"] = "3"
+	env["POLL_INTERVAL"] = "500ms"
+	cfg, err := Load(envFrom(env))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.MinTip.String() != "5" || cfg.GasBufferPercent != 0 || cfg.Confirmations != 3 || cfg.PollInterval != 500*time.Millisecond {
+		t.Errorf("got %v, %d, %d, %v", cfg.MinTip, cfg.GasBufferPercent, cfg.Confirmations, cfg.PollInterval)
+	}
+}
+
+func TestLoadRejectsBadChainSettings(t *testing.T) {
+	tests := []struct {
+		name    string
+		key     string // variable to change; empty value removes it
+		value   string
+		wantErr string
+	}{
+		{"missing rpc url", "RPC_URL", "", "RPC_URL: required"},
+		{"rpc url scheme", "RPC_URL", "ftp://node", "RPC_URL: scheme must be"},
+		{"missing chain id", "CHAIN_ID", "", "CHAIN_ID: required"},
+		{"chain id zero", "CHAIN_ID", "0", "CHAIN_ID: must be a positive integer"},
+		{"chain id not a number", "CHAIN_ID", "sepolia", "CHAIN_ID: must be a positive integer"},
+		{"missing forwarder", "FORWARDER_ADDRESS", "", "FORWARDER_ADDRESS: required"},
+		{"forwarder malformed", "FORWARDER_ADDRESS", "0x1234", "FORWARDER_ADDRESS: must be a 0x-prefixed"},
+		{"forwarder zero address", "FORWARDER_ADDRESS", "0x0000000000000000000000000000000000000000", "must not be the zero address"},
+		{"missing fee ceiling", "MAX_FEE_PER_GAS_WEI", "", "MAX_FEE_PER_GAS_WEI: required"},
+		{"fee ceiling negative", "MAX_FEE_PER_GAS_WEI", "-1", "MAX_FEE_PER_GAS_WEI: must be a positive integer"},
+		{"tip above ceiling", "MIN_TIP_WEI", "50000000001", "MIN_TIP_WEI: must not exceed"},
+		{"gas buffer too large", "GAS_BUFFER_PERCENT", "101", "GAS_BUFFER_PERCENT: must be an integer between 0 and 100"},
+		{"confirmations zero", "CONFIRMATIONS", "0", "CONFIRMATIONS: must be an integer between 1 and 64"},
+		{"poll interval not a duration", "POLL_INTERVAL", "fast", "POLL_INTERVAL: must be a positive duration"},
+		{"poll interval zero", "POLL_INTERVAL", "0s", "POLL_INTERVAL: must be a positive duration"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := validEnv()
+			if tt.value == "" {
+				delete(env, tt.key)
+			} else {
+				env[tt.key] = tt.value
+			}
+			_, err := Load(envFrom(env))
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Load() error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
 	}
 }
