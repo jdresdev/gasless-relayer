@@ -2,7 +2,7 @@
 
 A business-agnostic gasless relayer. Users sign EIP-712 [ERC-2771](https://eips.ethereum.org/EIPS/eip-2771) forward requests for any target contract that trusts our forwarder; a Go relayer submits them on-chain and pays the gas, within configurable sponsorship policies (allowed targets and functions, gas limits, budgets). Runs on Sepolia.
 
-- **Architecture and design decisions:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **Architecture and design decisions:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). ERC-2771 is the older approach to gasless transactions, chosen knowingly; [D6](docs/ARCHITECTURE.md) explains its limits and what moving to ERC-4337 or EIP-7702 would change.
 - **Roadmap and tasks:** [GitHub Project](https://github.com/users/jdresdev/projects/1)
 
 ## Repository layout
